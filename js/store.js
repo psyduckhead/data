@@ -8,6 +8,9 @@ const LS = {
   oldAnthropicKey: 'mj.apikey', // 旧版本的 Anthropic Key，启动时清除
 };
 
+/** 玩家名比较用的键：英文不区分大小写（与 scoring.js 的 nameKey 相同；这里不 import，避免模块版本号不一致） */
+const nameKey = (n) => String(n ?? '').trim().toLowerCase();
+
 /** 每天一条 chips 记录，id 由日期决定，保证同一天只有一条 */
 export const chipDayId = (date) => `chips-${date}`;
 
@@ -49,7 +52,54 @@ export const store = {
       this.games = local.games || [];
       this.chipDays = local.chipDays || [];
     }
+    this.normalizeNames();
     this.persist();
+  },
+
+  // ---------- 玩家名：英文不区分大小写 ----------
+  /** 每个名字键 → 最常用的写法（同样常用时取先出现的） */
+  canonMap() {
+    if (this._canon) return this._canon;
+    const count = new Map();
+    const add = (n) => { const t = String(n ?? '').trim(); if (t) count.set(t, (count.get(t) || 0) + 1); };
+    this.games.forEach((g) => g.players.forEach(add));
+    this.chipDays.forEach((d) => d.players.forEach(add));
+    const best = new Map();
+    for (const [name, c] of count) {
+      const k = nameKey(name), cur = best.get(k);
+      if (!cur || c > count.get(cur)) best.set(k, name);
+    }
+    return (this._canon = best);
+  },
+
+  /** 已有玩家的统一写法；新名字原样返回（去掉首尾空格） */
+  canonical(name) {
+    const t = String(name ?? '').trim();
+    return this.canonMap().get(nameKey(t)) || t;
+  },
+
+  /** 把大小写不同的同名玩家统一成最常用的写法，改动的记录标为待同步 */
+  normalizeNames() {
+    this._canon = null;
+    const now = new Date().toISOString();
+    let n = 0;
+    this.games = this.games.map((g) => {
+      const players = g.players.map((p) => this.canonical(p));
+      if (players.every((p, i) => p === g.players[i])) return g;
+      if (new Set(players).size !== players.length) return g; // 同一场里出现两种写法：保持原样，避免变成重复玩家
+      n++;
+      this.pending.add(g.id);
+      return { ...g, players, updatedAt: now };
+    });
+    this.chipDays = this.chipDays.map((d) => {
+      const merged = mergeChipDays(undefined, { players: d.players.map((p) => this.canonical(p)), chips: d.chips });
+      if (merged.players.length === d.players.length && merged.players.every((p, i) => p === d.players[i])) return d;
+      n++;
+      this.pending.add(d.id);
+      return { ...d, ...merged, updatedAt: now };
+    });
+    this._canon = null;
+    return n;
   },
 
   persist() {
@@ -61,6 +111,8 @@ export const store = {
   getGame(id) { return this.games.find((g) => g.id === id); },
 
   saveGame(game) {
+    game.players = game.players.map((p) => this.canonical(p));
+    this._canon = null;
     game.updatedAt = new Date().toISOString();
     const i = this.games.findIndex((g) => g.id === game.id);
     if (i >= 0) this.games[i] = game; else this.games.push(game);
@@ -79,6 +131,9 @@ export const store = {
   getChipDay(date) { return this.chipDays.find((d) => d.date === date); },
 
   saveChipDay(rec) {
+    // 统一写法；大小写不同的同一人合并相加
+    Object.assign(rec, mergeChipDays(undefined, { players: rec.players.map((p) => this.canonical(p)), chips: rec.chips }));
+    this._canon = null;
     rec.id = chipDayId(rec.date);
     rec.updatedAt = new Date().toISOString();
     this.chipDays = this.chipDays.filter((d) => d.id !== rec.id).concat(rec);
@@ -133,10 +188,7 @@ export const store = {
   },
 
   players() {
-    const s = new Set();
-    this.games.forEach((g) => g.players.forEach((p) => s.add(p)));
-    this.chipDays.forEach((d) => d.players.forEach((p) => s.add(p)));
-    return [...s].sort();
+    return [...this.canonMap().values()].sort();
   },
 
   getSettings() { return lsGet(LS.settings, {}); },

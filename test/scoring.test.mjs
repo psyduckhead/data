@@ -110,3 +110,47 @@ console.log('recognize helpers tests passed');
   assert.deepEqual(mergeChipDays(undefined, { players: ['A'], chips: [1] }), { players: ['A'], chips: [1] });
 }
 console.log('chip merge tests passed');
+
+// pt 走势；名字不区分大小写
+{
+  const { ptTrend, nameKey, recognizedToGame } = await import('../js/scoring.js');
+  const T = (date, players, scores) => ({ id: date + players + scores, date, rules: R, players, scores });
+  const tg = [
+    T('2026-11-02', ['A', 'B', 'C', 'D'], [50000, 30000, 15000, 5000]),   // A +60, B +10
+    T('2026-11-01', ['A', 'B', 'C', 'D'], [40000, 30000, 20000, 10000]),  // A +50, B +10
+    T('2026-11-01', ['B', 'A', 'C', 'D'], [40000, 30000, 20000, 10000]),  // A +10, B +50
+    T('2026-11-05', ['B', 'C', 'D', 'E'], [40000, 30000, 20000, 10000]),  // B +50（A 未出场）
+  ];
+  const tr = ptTrend(tg, ['A', 'B', 'Z']);
+  assert.deepEqual(tr.dates, ['2026-11-01', '2026-11-02', '2026-11-05']);
+  assert.deepEqual(tr.series[0].points, [
+    { date: '2026-11-01', day: 60, cum: 60, games: 2 },
+    { date: '2026-11-02', day: 60, cum: 120, games: 1 },
+  ]);
+  assert.deepEqual(tr.series[1].points.map((p) => p.cum), [60, 70, 120]);
+  assert.deepEqual(tr.series[2].points, []);
+  assert.equal(nameKey(' SKY '), 'sky');
+  const P = (names) => names.map((name, i) => ({ name, value: [50000, 30000, 15000, 5000][i] }));
+  assert.equal(recognizedToGame({ kind: 'score', players: P(['sky', 'SKY', 'C', 'D']) }, R).error, '玩家名重复');
+}
+console.log('trend & name tests passed');
+
+// store：名字统一写法
+{
+  const { store } = await import('../js/store.js');
+  globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+  store.games = [
+    { id: 'g1', date: '2026-11-01', players: ['SKY', 'b', 'c', 'd'], scores: [1, 2, 3, 4] },
+    { id: 'g2', date: '2026-11-02', players: ['SKY', 'b', 'c', 'd'], scores: [1, 2, 3, 4] },
+    { id: 'g3', date: '2026-11-03', players: ['sky', 'B', 'c', 'd'], scores: [1, 2, 3, 4] },
+  ];
+  store.chipDays = [{ id: 'chips-2026-11-03', date: '2026-11-03', players: ['sky', 'SKY', 'c'], chips: [2, 3, -5] }];
+  store.pending = new Set(); store.deleted = new Set();
+  assert.equal(store.normalizeNames(), 2);
+  assert.deepEqual(store.games[2].players, ['SKY', 'b', 'c', 'd']);
+  assert.deepEqual(store.chipDays[0].players, ['SKY', 'c']); assert.deepEqual(store.chipDays[0].chips, [5, -5]);
+  assert.deepEqual([...store.pending].sort(), ['chips-2026-11-03', 'g3']);
+  assert.deepEqual(store.players(), ['SKY', 'b', 'c', 'd']);
+  assert.equal(store.canonical(' Sky '), 'SKY'); assert.equal(store.canonical('新人'), '新人');
+}
+console.log('store name tests passed');

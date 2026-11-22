@@ -3,6 +3,8 @@
 export const DEFAULT_RULES = { start: 25000, returnPts: 30000, uma: [20, 10, -10, -20] };
 
 export const round1 = (x) => Math.round(x * 10) / 10;
+/** 玩家名比较用的键：英文不区分大小写，忽略首尾空格 */
+export const nameKey = (n) => String(n ?? '').trim().toLowerCase();
 export const totalOf = (rules) => rules.start * 4;
 export const okaOf = (rules) => ((rules.returnPts - rules.start) * 4) / 1000;
 
@@ -128,7 +130,7 @@ export function recognizedToGame(g, rules) {
   const players = (g.players || []).map((p) => String(p.name || '').trim());
   if (players.length !== 4) return { error: `只有 ${players.length} 人` };
   if (players.some((p) => !p)) return { error: '有玩家名为空' };
-  if (new Set(players).size !== 4) return { error: '玩家名重复' };
+  if (new Set(players.map(nameKey)).size !== 4) return { error: '玩家名重复' };
   const vals = g.players.map((p) => Number(p.value));
   if (vals.some((v) => !Number.isFinite(v))) return { error: '有数值无法识别' };
   if (g.kind === 'pt' && round1(vals.reduce((a, v) => a + v, 0)) !== 0) return { error: '马点合计不为 0' };
@@ -152,4 +154,31 @@ export function renameRecognized(res, map) {
     totals: list(res.totals),
     money: list(res.money),
   };
+}
+
+/**
+ * pt 走势：每位玩家每个出场日结束时的累计 pt。
+ * 返回 { dates: 任一玩家出场的日期（升序）, series: [{ name, points: [{ date, day, cum, games }] }] }
+ */
+export function ptTrend(games, names) {
+  const dates = new Set();
+  const series = names.map((name) => {
+    const byDay = new Map();
+    for (const g of games) {
+      const r = gameResult(g).find((x) => x.name === name);
+      if (!r) continue;
+      const d = byDay.get(g.date) || byDay.set(g.date, { day: 0, games: 0 }).get(g.date);
+      d.day = round1(d.day + r.pt);
+      d.games++;
+    }
+    let cum = 0;
+    const points = [...byDay.keys()].sort().map((date) => {
+      const d = byDay.get(date);
+      cum = round1(cum + d.day);
+      dates.add(date);
+      return { date, day: d.day, cum, games: d.games };
+    });
+    return { name, points };
+  });
+  return { dates: [...dates].sort(), series };
 }

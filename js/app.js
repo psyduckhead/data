@@ -1,6 +1,6 @@
-import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized } from './scoring.js?v=202611212319';
-import { store } from './store.js?v=202611212319';
-import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=202611212319';
+import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized, nameKey, ptTrend } from './scoring.js?v=202611221117';
+import { store } from './store.js?v=202611221117';
+import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=202611221117';
 
 // ---------- 工具 ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -234,7 +234,7 @@ function renderAdd(q) {
       if (ds.act === 'fill-chips') {
         ensureChipForm();
         for (const c of photo.result.chips) {
-          const name = c.name.trim();
+          const name = store.canonical(c.name);
           if (!name) continue;
           chipForm.values[name] = String(c.count);
           if (!chipForm.extra.includes(name)) chipForm.extra.push(name);
@@ -287,19 +287,19 @@ function renderRecognized(res) {
   const fmtNum = (x) => (Number.isInteger(x) ? fmtSigned(x) : fmtPt(x));
   const badCount = v.games.filter((g) => !g.ok).length + v.totals.filter((t) => !t.ok).length;
   // 所有识别到的名字（按出现顺序），用于批量改名
-  const known = new Set(store.players());
+  const known = new Set(store.players().map(nameKey));
   const names = [];
   const addName = (n) => { const t = String(n ?? '').trim(); if (t && !names.includes(t)) names.push(t); };
   [res.chips, ...games.map((g) => g.players), res.totals, res.money].forEach((arr) => (arr || []).forEach((x) => addName(x.name)));
   photo.names = names;
-  const unknown = names.filter((n) => !known.has(n));
+  const unknown = names.filter((n) => !known.has(nameKey(n)));
   const savable = games.filter((g, k) => !photo.saved.has(k) && !recognizedToGame(g, rules()).error).length;
   const date = form.date || today();
   return `
     <details class="rename" ${unknown.length && known.size ? 'open' : ''}>
       <summary class="field-label">玩家名（${names.length} 人${unknown.length && known.size ? `，${unknown.length} 个新名字` : ''}）· 识别错了可以批量改名</summary>
       <div class="rename-grid">${names.map((n, i) => `
-        <label class="rename-row"><span class="n">${esc(n)}${known.has(n) || !known.size ? '' : ' <span class="tag">新名字</span>'}</span>
+        <label class="rename-row"><span class="n">${esc(n)}${known.has(nameKey(n)) || !known.size ? '' : ' <span class="tag">新名字</span>'}</span>
           <span class="muted">→</span><input data-rename="${i}" list="known-players" placeholder="${esc(n)}" autocomplete="off"></label>`).join('')}
       </div>
       <button data-act="apply-rename" style="margin-top:6px">应用改名</button>
@@ -357,6 +357,7 @@ function saveAllRecognized(q) {
     if (photo.saved.has(k)) return;
     const c = recognizedToGame(g, r);
     if (c.error) return skipped.push(`#${k + 1} ${c.error}`);
+    c.players = c.players.map((p) => store.canonical(p));
     if (store.games.some((x) => sameGame(x, c))) { photo.saved.add(k); return skipped.push(`#${k + 1} 已存在`); }
     store.saveGame({ id: uid(), date, createdAt: new Date(base + k).toISOString(), rules: r, players: c.players, scores: c.scores, note: form.note.trim() });
     photo.saved.add(k);
@@ -365,9 +366,9 @@ function saveAllRecognized(q) {
   });
   let chipsMsg = '';
   if (photo.saveChips && res.chips?.length) {
-    const players = res.chips.map((c) => c.name.trim()).filter(Boolean);
+    const players = res.chips.map((c) => store.canonical(c.name)).filter(Boolean);
     const old = store.getChipDay(date);
-    if (new Set(players).size !== players.length) chipsMsg = '，chips 有重复名字未保存';
+    if (new Set(players.map(nameKey)).size !== players.length) chipsMsg = '，chips 有重复名字未保存';
     else if (!old || confirm(`${date} 已有 chips 记录，用识别结果覆盖？`)) {
       store.saveChipDay({ date, players, chips: res.chips.filter((c) => c.name.trim()).map((c) => Math.round(Number(c.count) || 0)) });
       chipsMsg = '，chips 已保存';
@@ -390,7 +391,14 @@ async function runRecognize(q) {
   try {
     photo.saved = new Set();
     photo.used = new Set();
-    photo.result = await recognizeSheet(photo.file, store.getApiKey(), store.players(), store.getSettings().geminiModel);
+    const res = await recognizeSheet(photo.file, store.getApiKey(), store.players(), store.getSettings().geminiModel);
+    // 和已有玩家只差大小写的名字，自动换成已有写法
+    const caseMap = {};
+    [...res.games.flatMap((g) => g.players), ...res.chips, ...res.totals, ...res.money].forEach((x) => {
+      const t = String(x.name ?? '').trim(), c = store.canonical(t);
+      if (t && c !== t) caseMap[t] = c;
+    });
+    photo.result = Object.keys(caseMap).length ? renameRecognized(res, caseMap) : res;
     if (photo.result.games?.length === 1) { fillFromGame(photo.result.games[0]); photo.used.add(0); }
   } catch (err) {
     photo.error = err.message || String(err);
@@ -427,7 +435,7 @@ function saveForm() {
   if (!c || c.diff !== 0) return toast(`四家合计必须为 ${fmtScore(totalOf(r))}`, 'error');
   const players = form.players.map((p) => p.trim());
   if (players.some((p) => !p)) return toast('请填写四位玩家名', 'error');
-  if (new Set(players).size !== 4) return toast('玩家名不能重复', 'error');
+  if (new Set(players.map(nameKey)).size !== 4) return toast('玩家名不能重复（英文不区分大小写）', 'error');
   const old = form.id && store.getGame(form.id);
   store.saveGame({
     id: form.id || uid(),
@@ -467,7 +475,7 @@ function ensureChipForm() {
 /** 当天出场的玩家（按出场顺序）+ 已有记录里的玩家 + 手动添加的玩家 */
 function chipNames() {
   const names = [];
-  const add = (p) => p && !names.includes(p) && names.push(p);
+  const add = (p) => { const c = store.canonical(p); if (c && !names.some((n) => nameKey(n) === nameKey(c))) names.push(c); };
   store.sortedGames().filter((g) => g.date === chipForm.date).forEach((g) => g.players.forEach(add));
   store.getChipDay(chipForm.date)?.players.forEach(add);
   chipForm.extra.forEach(add);
@@ -519,7 +527,7 @@ function updateChipStatus() {
 
 function addChipPlayer() {
   const input = $('#chip-add');
-  const name = input.value.trim();
+  const name = store.canonical(input.value);
   if (!name) return;
   ensureChipForm();
   if (!chipForm.extra.includes(name)) chipForm.extra.push(name);
@@ -749,6 +757,7 @@ function renderList(q) {
 // ========== 榜单 ==========
 const PERIODS = [['all', '全部'], ['year', '今年'], ['month', '本月']];
 const MIN_GAMES = [1, 5, 10, 20, 50];
+const MIN_GAMES_DEFAULT = 10; // 默认 10 场以上才上比率榜
 
 const BOARD_TOP = 5; // 每张榜默认显示的人数，其余折叠
 
@@ -794,7 +803,7 @@ function boardCard({ key, title, hint, icon, rows, fmt, sub, bar, excluded = 0 }
 
 function renderRank(q) {
   const period = PERIODS.some(([k]) => k === q.t) ? q.t : 'all';
-  const min = MIN_GAMES.includes(Number(q.min)) ? Number(q.min) : 5;
+  const min = MIN_GAMES.includes(Number(q.min)) ? Number(q.min) : MIN_GAMES_DEFAULT;
   const t = today();
   const inPeriod = (d) => period === 'all' || (period === 'year' ? d.startsWith(t.slice(0, 4)) : d.startsWith(t.slice(0, 7)));
   const games = store.sortedGames().filter((g) => inPeriod(g.date));
@@ -840,7 +849,7 @@ function renderRank(q) {
   const go = (patch) => {
     const nq = { ...q, ...patch };
     if (nq.t === 'all') delete nq.t;
-    if (Number(nq.min) === 5) delete nq.min;
+    if (Number(nq.min) === MIN_GAMES_DEFAULT) delete nq.min;
     location.hash = `#/rank${Object.keys(nq).length ? `?${new URLSearchParams(nq)}` : ''}`;
   };
   bindView({
@@ -850,17 +859,233 @@ function renderRank(q) {
 }
 
 // ========== 统计 ==========
+// ---------- pt 走势图 ----------
+const TREND_MAX = 8; // 最多同时显示的玩家数（系列色共 8 个）
+const trendState = { key: null, players: [], slots: new Map() };
+let trendData = null; // { dates, series:[{name, slot, points}] }，窗口尺寸变化时重画
+
+function trendAdd(name) {
+  if (trendState.players.includes(name) || trendState.players.length >= TREND_MAX) return;
+  const used = new Set(trendState.slots.values());
+  let slot = 1;
+  while (used.has(slot)) slot++;
+  trendState.slots.set(name, slot); // 颜色跟人走：增减其他人时不变
+  trendState.players.push(name);
+}
+function trendRemove(name) {
+  trendState.players = trendState.players.filter((p) => p !== name);
+  trendState.slots.delete(name);
+}
+
+const fmtDay = (date, withYear) => {
+  const [y, m, d] = date.split('-');
+  return `${withYear ? `${y.slice(2)}/` : ''}${Number(m)}/${Number(d)}`;
+};
+function niceStep(raw) {
+  if (!(raw > 0)) return 50;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / pow;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
+}
+
+/** 画累计 pt 折线图（SVG，按容器宽度绘制） */
+function drawTrend() {
+  const box = $('#trend-chart');
+  if (!box || !trendData) return;
+  const { dates } = trendData;
+  const series = trendData.series.filter((s) => s.points.length);
+  if (!trendState.players.length) { box.innerHTML = '<p class="trend-empty">在上方选择玩家查看走势</p>'; return; }
+  if (!series.length) { box.innerHTML = '<p class="trend-empty">选中的玩家在这段时间没有出场</p>'; return; }
+
+  const W = Math.max(280, box.clientWidth || 640), H = W < 520 ? 230 : 290;
+  const direct = series.length <= 4; // 少于等于 4 条线时直接在线尾标名字
+  const labelW = direct ? Math.min(118, 52 + Math.max(...series.map((s) => [...s.name].length)) * 13) : 0;
+  const M = { l: 46, r: direct ? labelW : 14, t: 14, b: 28 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const T = (d) => Date.parse(`${d}T00:00:00Z`);
+  let t0 = T(dates[0]), t1 = T(dates.at(-1));
+  if (t0 === t1) { t0 -= 864e5; t1 += 864e5; }
+  const X = (d) => M.l + ((T(d) - t0) / (t1 - t0)) * pw;
+  const vals = series.flatMap((s) => s.points.map((p) => p.cum)).concat(0);
+  const step = niceStep((Math.max(...vals) - Math.min(...vals)) / 4);
+  const lo = Math.floor(Math.min(...vals) / step) * step, hi = Math.max(lo + step, Math.ceil(Math.max(...vals) / step) * step);
+  const Y = (v) => M.t + (1 - (v - lo) / (hi - lo)) * ph;
+  const withYear = dates[0].slice(0, 4) !== dates.at(-1).slice(0, 4);
+
+  let g = '';
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    const y = Y(v).toFixed(1);
+    g += `<line class="${Math.abs(v) < 1e-9 ? 'tz' : 'tg'}" x1="${M.l}" x2="${M.l + pw}" y1="${y}" y2="${y}"/>`
+      + `<text class="tl" x="${M.l - 8}" y="${y}" dy="0.32em" text-anchor="end">${v > 0 ? '+' : ''}${Math.round(v)}</text>`;
+  }
+  const nx = Math.max(2, Math.min(dates.length, Math.floor(pw / 78)));
+  const seen = new Set();
+  for (let i = 0; i < nx; i++) {
+    const t = t0 + ((t1 - t0) * i) / (nx - 1);
+    const d = new Date(t).toISOString().slice(0, 10), label = fmtDay(d, withYear);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    g += `<text class="tl" x="${(M.l + (pw * i) / (nx - 1)).toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle'}">${label}</text>`;
+  }
+  let lines = '', ends = '';
+  for (const s of series) {
+    const pts = s.points.map((p) => `${X(p.date).toFixed(1)},${Y(p.cum).toFixed(1)}`);
+    lines += `<polyline class="tline" points="${pts.join(' ')}" style="stroke:var(--series-${s.slot})"/>`;
+    const last = s.points.at(-1);
+    ends += `<circle class="tend" cx="${X(last.date).toFixed(1)}" cy="${Y(last.cum).toFixed(1)}" r="4" style="fill:var(--series-${s.slot})"/>`;
+  }
+  // 线尾标注：按纵坐标排开，避免重叠
+  let labels = '';
+  if (direct) {
+    const items = series.map((s) => ({ s, y: Y(s.points.at(-1).cum) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 15);
+    const over = items.at(-1).y - (M.t + ph);
+    if (over > 0) items.forEach((it) => (it.y -= over));
+    for (const { s, y } of items) {
+      const last = s.points.at(-1);
+      labels += `<text class="tlab" x="${(X(last.date) + 9).toFixed(1)}" y="${y.toFixed(1)}" dy="0.32em"><tspan class="tlab-n">${esc(s.name)}</tspan> <tspan class="tlab-v">${fmtPt(last.cum)}</tspan></text>`;
+    }
+  }
+  box.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" tabindex="0"
+      aria-label="累计 pt 走势：${esc(series.map((s) => `${s.name} ${fmtPt(s.points.at(-1).cum)}`).join('，'))}。用左右方向键查看每一天">
+      ${g}
+      <line class="tx" x1="0" x2="0" y1="${M.t}" y2="${M.t + ph}" visibility="hidden"/>
+      ${lines}${ends}${labels}
+      <g class="thover"></g>
+      <rect class="thit" x="${M.l}" y="${M.t}" width="${pw}" height="${ph}" fill="transparent"/>
+    </svg>
+    <div class="ttip" hidden></div>`;
+
+  // 悬停：竖线吸附到最近的日期，提示框列出每个人
+  const svg = box.querySelector('svg'), cross = svg.querySelector('.tx'), hover = svg.querySelector('.thover'), tip = box.querySelector('.ttip');
+  const xs = dates.map(X);
+  let cur = -1;
+  const show = (i) => {
+    cur = i;
+    const d = dates[i], x = xs[i];
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+    const rows = [];
+    hover.innerHTML = '';
+    for (const s of series) {
+      const k = s.points.findLastIndex((p) => p.date <= d);
+      if (k < 0) continue;
+      const p = s.points[k];
+      rows.push({ s, p, played: p.date === d });
+      if (p.date === d) hover.insertAdjacentHTML('beforeend', `<circle class="tend" cx="${x}" cy="${Y(p.cum)}" r="4.5" style="fill:var(--series-${s.slot})"/>`);
+    }
+    rows.sort((a, b) => b.p.cum - a.p.cum);
+    tip.replaceChildren();
+    const head = document.createElement('div');
+    head.className = 'tt-date';
+    head.textContent = `${d.replaceAll('-', '/')}（周${weekday(d)}）`;
+    tip.append(head);
+    for (const { s, p, played } of rows) {
+      const r = document.createElement('div');
+      r.className = 'tt-row';
+      const key = document.createElement('i'); key.style.background = `var(--series-${s.slot})`;
+      const v = document.createElement('b'); v.textContent = fmtPt(p.cum);
+      const n = document.createElement('span'); n.textContent = s.name;
+      const sub = document.createElement('small');
+      sub.textContent = played ? `当天 ${fmtPt(p.day)} · ${p.games} 场` : '未出场';
+      r.append(key, v, n, sub);
+      tip.append(r);
+    }
+    tip.hidden = false;
+    const bw = box.clientWidth, tw = tip.offsetWidth;
+    tip.style.left = `${Math.min(Math.max(0, x + 14 + tw > bw ? x - 14 - tw : x + 14), Math.max(0, bw - tw))}px`;
+  };
+  const hide = () => { cur = -1; cross.setAttribute('visibility', 'hidden'); hover.innerHTML = ''; tip.hidden = true; };
+  const nearest = (px) => {
+    let best = 0;
+    xs.forEach((x, i) => { if (Math.abs(x - px) < Math.abs(xs[best] - px)) best = i; });
+    return best;
+  };
+  const hit = svg.querySelector('.thit');
+  hit.addEventListener('pointermove', (e) => {
+    const r = svg.getBoundingClientRect();
+    show(nearest(((e.clientX - r.left) / r.width) * W));
+  });
+  hit.addEventListener('pointerdown', (e) => { const r = svg.getBoundingClientRect(); show(nearest(((e.clientX - r.left) / r.width) * W)); });
+  hit.addEventListener('pointerleave', hide);
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    show(cur < 0 ? dates.length - 1 : Math.max(0, Math.min(dates.length - 1, cur + (e.key === 'ArrowRight' ? 1 : -1))));
+  });
+}
+
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (parseHash().page === 'stats') drawTrend(); }, 150);
+});
+
+function trendCard(periodPlayers, me) {
+  const sel = trendState.players;
+  const { dates, series } = trendData;
+  const full = sel.length >= TREND_MAX;
+  return `
+  <div class="card trend">
+    <div class="trend-head">
+      <h3>pt 走势</h3>
+      <span class="small muted">每个出场日结束时的累计 pt${me ? '' : ' · 默认显示场数最多的 4 人'}</span>
+    </div>
+    <div class="trend-picks" role="group" aria-label="选择要显示的玩家">
+      ${periodPlayers.map((s) => {
+        const on = sel.includes(s.name);
+        return `<button class="tpick${on ? ' on' : ''}" data-trend-player="${esc(s.name)}" aria-pressed="${on}" ${!on && full ? 'disabled title="最多同时显示 8 人"' : ''}
+          ${on ? `style="--c:var(--series-${trendState.slots.get(s.name)})"` : ''}><i></i>${esc(s.name)}<small>${s.games}</small></button>`;
+      }).join('')}
+    </div>
+    <div class="trend-chart" id="trend-chart"></div>
+    ${dates.length && series.some((s) => s.points.length) ? `
+    <details class="trend-table">
+      <summary class="small">数据表</summary>
+      <div class="table-scroll"><table>
+        <thead><tr><th>日期</th>${series.map((s) => `<th>${esc(s.name)}</th>`).join('')}</tr></thead>
+        <tbody>${dates.slice().reverse().map((d) => `<tr><td>${d}</td>${series.map((s) => {
+          const p = s.points.find((x) => x.date === d);
+          return `<td>${p ? `<b class="${sign(p.cum)}">${fmtPt(p.cum)}</b> <span class="muted small">${fmtPt(p.day)}</span>` : '<span class="muted">—</span>'}</td>`;
+        }).join('')}</tr>`).join('')}</tbody>
+      </table></div>
+    </details>` : ''}
+  </div>`;
+}
+
 function renderStats(q) {
   const me = q.p || '';
-  const games = store.sortedGames();
+  const period = PERIODS.some(([k]) => k === q.t) ? q.t : 'all';
+  const t = today();
+  const inPeriod = (d) => period === 'all' || (period === 'year' ? d.startsWith(t.slice(0, 4)) : d.startsWith(t.slice(0, 7)));
+  const games = store.sortedGames().filter((g) => inPeriod(g.date));
+  const chipDays = store.chipDays.filter((d) => inPeriod(d.date));
   let html = `
   <div class="filters">
     <label class="field">选择玩家<select data-f="p">${playerOptions(me, '全部玩家')}</select></label>
+    <div class="seg">${PERIODS.map(([k, label]) => `<button data-t="${k}" class="${k === period ? 'on' : ''}">${label}</button>`).join('')}</div>
+    <span class="spacer"></span>
+    <span class="muted small">${games.length} 场</span>
   </div>`;
 
-  const allStats = playerStats(games, store.chipDays);
+  const allStats = playerStats(games, chipDays);
   const s = me && allStats.find((x) => x.name === me);
-  if (!games.length) html += '<div class="card empty">还没有记录。</div>';
+  // 走势图：切换玩家页时重置默认选择；选择在同一页面内保留
+  const byGames = allStats.slice().sort((a, b) => b.games - a.games || a.name.localeCompare(b.name));
+  const key = me || '*';
+  if (trendState.key !== key) {
+    trendState.key = key;
+    trendState.players = [];
+    trendState.slots = new Map();
+    (me ? [me] : byGames.slice(0, 4).map((x) => x.name)).forEach(trendAdd);
+  }
+  const trendPlayers = byGames.slice();
+  trendState.players.forEach((p) => { if (!trendPlayers.some((x) => x.name === p)) trendPlayers.push({ name: p, games: 0 }); });
+  const tr = ptTrend(games, trendState.players);
+  trendData = { dates: tr.dates, series: tr.series.map((x) => ({ ...x, slot: trendState.slots.get(x.name) })) };
+
+  if (!games.length) html += `<div class="card empty">${period === 'all' ? '还没有记录。' : '这段时间没有对局。'}</div>`;
   else if (!s) {
     const rows = allStats.sort((a, b) => b.pt - a.pt);
     html += `
@@ -875,7 +1100,8 @@ function renderStats(q) {
           <td class="${sign(x.chips)}">${fmtSigned(x.chips)}</td></tr>`).join('')}</tbody>
       </table></div>
       <p class="muted small">点击玩家名查看与其他人的对局胜率。</p>
-    </div>`;
+    </div>
+    ${trendCard(trendPlayers, '')}`;
   } else {
     const h2h = headToHead(games, me).sort((a, b) => b.games - a.games || b.winRate - a.winRate);
     html += `
@@ -885,6 +1111,7 @@ function renderStats(q) {
       <div class="kpi"><div class="k">平均顺位</div><div class="v">${s.avgRank.toFixed(2)}</div></div>
       <div class="kpi"><div class="k">chips</div><div class="v ${sign(s.chips)}">${fmtSigned(s.chips)}</div></div>
     </div>
+    ${trendCard(trendPlayers, me)}
     <div class="card"><h3>顺位分布</h3>
       <div class="rank-bar">${s.rankCount.map((c, i) => (c ? `<div class="r${i + 1}" style="flex:${c}">${i + 1}位 ${c}场</div>` : '')).join('')}</div>
     </div>
@@ -899,12 +1126,29 @@ function renderStats(q) {
       </table></div>
     </div>`;
   }
+  if (me && !s && games.length) html = html.replace('<div class="card"><h3>排行榜</h3>', `<div class="notice" style="margin-bottom:12px">${esc(me)} 在这段时间没有出场，显示全部玩家。</div><div class="card"><h3>排行榜</h3>`);
   view.innerHTML = html;
+  drawTrend();
+
+  const go = (patch) => {
+    const nq = { ...q, ...patch };
+    if (nq.t === 'all') delete nq.t;
+    Object.keys(nq).forEach((k) => !nq[k] && delete nq[k]);
+    location.hash = `#/stats${Object.keys(nq).length ? `?${new URLSearchParams(nq)}` : ''}`;
+  };
   bindView({
     change(e) {
-      if (e.target.dataset.f === 'p') location.hash = e.target.value ? `#/stats?p=${encodeURIComponent(e.target.value)}` : '#/stats';
+      if (e.target.dataset.f === 'p') go({ p: e.target.value });
     },
     click(e) {
+      const pick = e.target.closest('[data-trend-player]');
+      if (pick) {
+        const name = pick.dataset.trendPlayer;
+        if (trendState.players.includes(name)) trendRemove(name); else trendAdd(name);
+        return renderStats(q);
+      }
+      const tk = e.target.closest('[data-t]')?.dataset.t;
+      if (tk) return go({ t: tk });
       const vs = e.target.closest('[data-vs]')?.dataset.vs;
       if (vs) location.hash = `#/list?${new URLSearchParams({ p: me, q: vs })}`;
     },
