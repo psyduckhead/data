@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-06T13:54:39.340Z",
+  "updatedAt": "2026-12-06T13:55:20.579Z",
   "games": [
     {
       "id": "gmwqk0zkvceql",
@@ -7541,6 +7541,35 @@
       ],
       "note": "",
       "updatedAt": "2026-12-06T13:54:38.308Z"
+    },
+    {
+      "id": "gmxbwlsdqhgdd",
+      "date": "2026-12-06",
+      "createdAt": "2026-12-06T13:55:19.406Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "SKY",
+        "杭",
+        "ikou",
+        "鱼"
+      ],
+      "scores": [
+        16000,
+        -700,
+        30000,
+        54700
+      ],
+      "note": "",
+      "updatedAt": "2026-12-06T13:55:19.406Z"
     }
   ],
   "chips": [
