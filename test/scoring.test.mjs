@@ -154,3 +154,50 @@ console.log('trend & name tests passed');
   assert.equal(store.canonical(' Sky '), 'SKY'); assert.equal(store.canonical('新人'), '新人');
 }
 console.log('store name tests passed');
+
+// 钱数；位置
+{
+  const { recognizedMoney, moneyOf, DEFAULT_MONEY } = await import('../js/scoring.js');
+  assert.equal(moneyOf(12.3, 2, DEFAULT_MONEY), 469);            // 12.3×30 + 2×50
+  assert.equal(moneyOf(-45, -3, { rate: 100, chipValue: 200 }), -5100);
+  const P = (names, vals) => names.map((name, i) => ({ name, value: vals[i] }));
+  const res = {
+    games: [
+      { kind: 'pt', players: P(['A', 'B', 'C', 'D'], [60, 10, -25, -45]) },
+      { kind: 'score', players: P(['a', 'B', 'C', 'D'], [30000, 40000, 20000, 10000]) },  // pt: 10, 50, -20, -40；a 与 A 同一人
+    ],
+    chips: [{ name: 'A', count: 3 }, { name: 'D', count: -3 }],
+    money: P(['A', 'D'], [2250, -2600]),
+  };
+  const m = Object.fromEntries(recognizedMoney(res, R).map((x) => [x.name, x]));
+  assert.equal(m.A.pt, 70); assert.equal(m.A.chips, 3); assert.equal(m.A.money, 2250); assert.equal(m.A.ok, true);
+  assert.equal(m.D.money, -85 * 30 - 150); assert.equal(m.D.ok, false); assert.equal(m.D.written, -2600);
+  assert.equal(m.B.written, null); assert.equal(m.B.money, 1800);
+  const total = recognizedMoney(res, R).reduce((a, x) => a + x.money, 0);
+  assert.equal(total, 0);
+
+  const { store, chipDayId, placeOf } = await import('../js/store.js');
+  assert.equal(chipDayId('2026-12-01'), 'chips-2026-12-01');
+  assert.equal(chipDayId('2026-12-01', '杭府'), 'chips-2026-12-01@杭府');
+  assert.equal(placeOf({}), '雀庄'); assert.equal(placeOf({ place: ' 梅府 ' }), '梅府');
+  store.games = [
+    { id: 'p1', date: '2026-12-01', players: ['A', 'B', 'C', 'D'], scores: [1, 2, 3, 4] },
+    { id: 'p2', date: '2026-12-01', place: '杭府', players: ['E', 'F', 'G', 'H'], scores: [1, 2, 3, 4] },
+  ];
+  store.chipDays = [];
+  store.pending = new Set(); store.deleted = new Set();
+  store.saveChipDay({ date: '2026-12-01', players: ['A', 'B'], chips: [1, -1] });
+  store.saveChipDay({ date: '2026-12-01', place: '杭府', players: ['E', 'F'], chips: [2, -2] });
+  assert.equal(store.chipDays.length, 2);
+  assert.deepEqual(store.getChipDay('2026-12-01').chips, [1, -1]);
+  assert.deepEqual(store.getChipDay('2026-12-01', '杭府').chips, [2, -2]);
+  assert.deepEqual(store.places().slice(0, 3), ['雀庄', '杭府', '梅府']);
+  // 只移动杭府那一桌
+  assert.equal(store.moveDay('2026-12-01', '2026-12-02', '杭府'), 1);
+  assert.equal(store.games.find((g) => g.id === 'p2').date, '2026-12-02');
+  assert.equal(store.games.find((g) => g.id === 'p1').date, '2026-12-01');
+  assert.deepEqual(store.getChipDay('2026-12-02', '杭府').chips, [2, -2]);
+  assert.equal(store.getChipDay('2026-12-01', '杭府'), undefined);
+  assert.ok(store.getChipDay('2026-12-01'));
+}
+console.log('money & place tests passed');

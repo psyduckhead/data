@@ -1,6 +1,6 @@
-import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized, nameKey, ptTrend } from './scoring.js?v=202611221117';
-import { store } from './store.js?v=202611221117';
-import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=202611221117';
+import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized, nameKey, ptTrend, DEFAULT_MONEY, recognizedMoney } from './scoring.js?v=10.1.1';
+import { store, DEFAULT_PLACE, placeOf } from './store.js?v=10.1.1';
+import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=10.1.1';
 
 // ---------- 工具 ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -20,8 +20,8 @@ const rulesText = (r) => `${fmtScore(r.start)} 起 / ${fmtScore(r.returnPts)} �
 const view = $('#view');
 
 // 版本号取自 index.html 引用 app.js 时的 ?v=…，和缓存版本号是同一个
-const APP_VERSION = new URL(import.meta.url).searchParams.get('v') || '开发版';
-$('#app-version').textContent = `版本 ${APP_VERSION}`;
+const APP_VERSION = new URL(import.meta.url).searchParams.get('v');
+$('#app-version').textContent = APP_VERSION ? `v${APP_VERSION}` : '开发版';
 let toastTimer;
 function toast(msg, kind = '') {
   const t = $('#toast');
@@ -118,12 +118,15 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); })
 // ========== 录入 ==========
 let form = null;
 let photo = null; // {url, file, loading, error, result, used:Set, saved:Set, saveChips, names:[]}
-let chipForm = null; // 当日 chips：{date, values:{name: string}, extra:[name]}
+let chipForm = null; // 当日 chips：{date, place, values:{name: string}, extra:[name]}
 
 function blankForm() {
-  const last = store.getSettings().lastPlayers || ['', '', '', ''];
-  return { id: null, date: today(), note: '', kind: 'score', players: last.slice(0, 4), values: ['', '', '', ''] };
+  const s = store.getSettings();
+  const last = s.lastPlayers || ['', '', '', ''];
+  return { id: null, date: today(), place: s.lastPlace || DEFAULT_PLACE, note: '', kind: 'score', players: last.slice(0, 4), values: ['', '', '', ''] };
 }
+/** 表单当前的位置（自填为空时用默认位置） */
+const formPlace = () => placeOf({ place: form.place });
 
 /** 解析表单 → {scores, pts, diff}；允许留空一人自动补齐 */
 function computeForm(f, r) {
@@ -153,13 +156,21 @@ function renderAdd(q) {
   if (!form || form.id !== editingId) {
     const g = editingId && store.getGame(editingId);
     form = g
-      ? { id: g.id, date: g.date, note: g.note || '', kind: 'score', players: g.players.slice(), values: g.scores.map(String) }
+      ? { id: g.id, date: g.date, place: placeOf(g), note: g.note || '', kind: 'score', players: g.players.slice(), values: g.scores.map(String) }
       : blankForm();
   }
-  // 从记录页「编辑当日 chips」跳转过来
+  // 从记录页「＋录入 / 编辑当日 chips」跳转过来：带上日期和位置
   let scrollToChips = false;
-  if (q.date && !form.id && form.fromQuery !== q.date) { form.date = q.date; form.fromQuery = q.date; scrollToChips = true; }
+  const fromKey = q.date ? `${q.date}|${q.place || ''}` : '';
+  if (fromKey && !form.id && form.fromQuery !== fromKey) {
+    form.date = q.date;
+    if (q.place) { form.place = q.place; form.placeCustom = false; }
+    form.fromQuery = fromKey;
+    scrollToChips = true;
+  }
   const f = form, r = rules();
+  const places = store.places();
+  const customPlace = f.placeCustom || !places.includes(formPlace());
   const known = store.players();
   const apiKey = store.getApiKey();
 
@@ -173,6 +184,11 @@ function renderAdd(q) {
     <div class="grid-2">
       <label class="field">日期<input type="date" id="f-date" value="${esc(f.date)}"></label>
       <label class="field">备注（可选）<input id="f-note" value="${esc(f.note)}" placeholder="例如：周五友人场"></label>
+    </div>
+    <div class="row place-row">
+      <span class="small muted">位置：</span>
+      <div class="seg place-seg">${places.map((p) => `<button data-place="${esc(p)}" class="${!customPlace && p === formPlace() ? 'on' : ''}">${esc(p)}</button>`).join('')}<button data-place-other class="${customPlace ? 'on' : ''}">其他…</button></div>
+      ${customPlace ? `<input id="f-place-custom" value="${esc(f.placeCustom && places.includes(f.place) ? '' : f.place)}" placeholder="填写位置" autocomplete="off">` : ''}
     </div>
     <div class="row" style="margin:14px 0 8px">
       <span class="small muted">输入的是：</span>
@@ -221,6 +237,8 @@ function renderAdd(q) {
       if (!b) return;
       const ds = b.dataset;
       if (ds.kind) { form.kind = ds.kind; return renderAdd(q); }
+      if (ds.place != null) { form.place = ds.place; form.placeCustom = false; return renderAdd(q); }
+      if (ds.placeOther != null) { form.placeCustom = true; form.place = ''; renderAdd(q); $('#f-place-custom')?.focus(); return; }
       if (ds.act === 'save') return saveForm();
       if (ds.act === 'clear') { form = blankForm(); return renderAdd(q); }
       if (ds.act === 'cancel-edit') { form = null; location.hash = '#/list'; return; }
@@ -241,14 +259,14 @@ function renderAdd(q) {
         }
         renderChipCard();
         $('#chip-card').scrollIntoView({ block: 'start', behavior: 'smooth' });
-        return toast(`已填入 ${form.date} 的 chips，核对后点「保存 chips」`);
+        return toast(`已填入 ${form.date}（${formPlace()}）的 chips，核对后点「保存 chips」`);
       }
       if (ds.act === 'apply-rename') return applyRename(q);
       if (ds.act === 'save-all') return saveAllRecognized(q);
       if (ds.act === 'save-chips') return saveChips();
       if (ds.act === 'delete-chips') {
-        if (!confirm(`删除 ${form.date} 的 chips 记录？`)) return;
-        store.deleteChipDay(form.date);
+        if (!confirm(`删除 ${form.date}（${formPlace()}）的 chips 记录？`)) return;
+        store.deleteChipDay(form.date, formPlace());
         chipForm = null;
         afterDataChange();
         renderChipCard();
@@ -260,6 +278,7 @@ function renderAdd(q) {
       const t = e.target, ds = t.dataset;
       if (t.id === 'f-date') { form.date = t.value; renderChipCard(); }
       else if (t.id === 'f-note') form.note = t.value;
+      else if (t.id === 'f-place-custom') { form.place = t.value.trim(); return renderChipCard(); }
       else if (ds.player) form.players[ds.player] = t.value;
       else if (ds.value) form.values[ds.value] = t.value;
       else if (ds.chipIdx) { chipForm.values[chipForm.names[ds.chipIdx]] = t.value; return updateChipStatus(); }
@@ -325,11 +344,37 @@ function renderRecognized(res) {
       <div class="verify">${v.totals.map((t) => `
         <span class="${t.ok ? 'ok' : 'bad'}">${esc(t.name)} <b class="num">${fmtNum(t.written)}</b>${t.ok ? ' ✓' : ` ✗ 累加为 <b class="num">${fmtNum(t.computed)}</b>`}</span>`).join('')}
       </div>` : '<p class="small muted" style="margin:8px 0 0">照片上没有合计行，无法和合计对照。</p>'}
-    ${res.money?.length ? `
-      <div class="field-label" style="margin-top:10px">钱数（仅供参考，不会记录）：</div>
-      <div class="verify">${res.money.map((m) => `<span>${esc(m.name)} <b class="num">${fmtSigned(m.value)}</b></span>`).join('')}</div>` : ''}
     <p class="small ${badCount ? 'bad' : 'ok'}" style="margin:10px 0 0;font-weight:600">${badCount ? `⚠ 有 ${badCount} 处验算不一致，请对照照片检查` : '✓ 验算全部通过'}</p>
+    ${moneyPanel(res)}
     ${res.notes ? `<p class="small muted">识别备注：${esc(res.notes)}</p>` : ''}`;
+}
+
+/** 钱数设置：pt × 系数 + chips × chip 价值 */
+const moneyCfg = () => ({ ...DEFAULT_MONEY, ...(store.getSettings().money || {}) });
+
+/** 识别结果的钱数变化（只显示，不保存） */
+function moneyPanel(res) {
+  const cfg = moneyCfg();
+  const rows = recognizedMoney(res, rules(), cfg);
+  if (!rows.length) return '';
+  const total = rows.reduce((a, x) => a + x.money, 0);
+  const hasWritten = rows.some((x) => x.written !== null);
+  return `
+    <div class="money">
+      <div class="money-head">
+        <b>钱数变化</b>
+        <span class="small muted">pt × ${cfg.rate} + chips × ${cfg.chipValue} · 只显示，不记录 · <a href="#/settings">改系数</a></span>
+      </div>
+      <div class="money-list">${rows.map((x) => `
+        <div class="money-row">
+          <span class="n">${esc(x.name)}</span>
+          <span class="small muted num">${fmtPt(x.pt)} pt${x.chips ? ` · ${fmtSigned(x.chips)} 枚` : ''}</span>
+          <b class="num ${sign(x.money)}">${fmtSigned(x.money)}</b>
+          ${x.written === null ? (hasWritten ? '<span class="small muted">照片未写</span>' : '<span></span>') : x.ok ? '<span class="small ok">✓ 与照片一致</span>' : `<span class="small bad">✗ 照片写 ${fmtSigned(x.written)}</span>`}
+        </div>`).join('')}
+      </div>
+      ${total ? `<p class="small bad" style="margin:6px 0 0">合计 ${fmtSigned(total)}，不为 0：请检查 chips 是否齐全</p>` : ''}
+    </div>`;
 }
 
 function applyRename(q) {
@@ -349,7 +394,8 @@ function saveAllRecognized(q) {
   const r = rules();
   const res = photo.result;
   const date = form.date || today();
-  const sameGame = (g, c) => g.date === date && g.players.join('\u0000') === c.players.join('\u0000') && g.scores.join() === c.scores.join();
+  const place = formPlace();
+  const sameGame = (g, c) => g.date === date && placeOf(g) === place && g.players.join('\u0000') === c.players.join('\u0000') && g.scores.join() === c.scores.join();
   const saved = [], skipped = [];
   const base = Date.now();
   let lastPlayers = null;
@@ -359,7 +405,7 @@ function saveAllRecognized(q) {
     if (c.error) return skipped.push(`#${k + 1} ${c.error}`);
     c.players = c.players.map((p) => store.canonical(p));
     if (store.games.some((x) => sameGame(x, c))) { photo.saved.add(k); return skipped.push(`#${k + 1} 已存在`); }
-    store.saveGame({ id: uid(), date, createdAt: new Date(base + k).toISOString(), rules: r, players: c.players, scores: c.scores, note: form.note.trim() });
+    store.saveGame({ id: uid(), date, place, createdAt: new Date(base + k).toISOString(), rules: r, players: c.players, scores: c.scores, note: form.note.trim() });
     photo.saved.add(k);
     saved.push(k);
     lastPlayers = c.players;
@@ -367,18 +413,18 @@ function saveAllRecognized(q) {
   let chipsMsg = '';
   if (photo.saveChips && res.chips?.length) {
     const players = res.chips.map((c) => store.canonical(c.name)).filter(Boolean);
-    const old = store.getChipDay(date);
+    const old = store.getChipDay(date, place);
     if (new Set(players.map(nameKey)).size !== players.length) chipsMsg = '，chips 有重复名字未保存';
-    else if (!old || confirm(`${date} 已有 chips 记录，用识别结果覆盖？`)) {
-      store.saveChipDay({ date, players, chips: res.chips.filter((c) => c.name.trim()).map((c) => Math.round(Number(c.count) || 0)) });
+    else if (!old || confirm(`${date}（${place}）已有 chips 记录，用识别结果覆盖？`)) {
+      store.saveChipDay({ date, place, players, chips: res.chips.filter((c) => c.name.trim()).map((c) => Math.round(Number(c.count) || 0)) });
       chipsMsg = '，chips 已保存';
       chipForm = null;
     }
   }
-  if (lastPlayers) { const s = store.getSettings(); s.lastPlayers = lastPlayers; store.setSettings(s); }
+  if (lastPlayers) { const s = store.getSettings(); s.lastPlayers = lastPlayers; s.lastPlace = place; store.setSettings(s); }
   if (saved.length || chipsMsg.includes('已保存')) afterDataChange();
   renderAdd(q);
-  const msg = `已保存 ${saved.length} 场（${date}）${chipsMsg}`;
+  const msg = `已保存 ${saved.length} 场（${date} · ${place}）${chipsMsg}`;
   if (skipped.length) toast(`${msg}；跳过：${skipped.join('，')}`, 'error');
   else toast(msg);
 }
@@ -440,6 +486,7 @@ function saveForm() {
   store.saveGame({
     id: form.id || uid(),
     date: form.date || today(),
+    place: formPlace(),
     createdAt: old?.createdAt || new Date().toISOString(),
     rules: old?.rules || r,
     players,
@@ -450,34 +497,35 @@ function saveForm() {
   });
   const s = store.getSettings();
   s.lastPlayers = players;
+  s.lastPlace = formPlace();
   store.setSettings(s);
   const wasEdit = !!form.id;
-  const { date, fromQuery } = form;
+  const { date, fromQuery, place, placeCustom } = form;
   form = null;
   afterDataChange();
   toast(wasEdit ? '已更新' : '已保存');
   if (wasEdit) location.hash = '#/list';
   else {
     // 同一天通常连打多场：保留日期，方便继续录入和最后记 chips
-    form = { ...blankForm(), date, fromQuery };
+    form = { ...blankForm(), date, fromQuery, place, placeCustom };
     renderAdd(parseHash().q);
   }
 }
 
 // ---------- 当日 chips ----------
 function ensureChipForm() {
-  if (chipForm && chipForm.date === form.date) return;
-  const rec = store.getChipDay(form.date);
-  chipForm = { date: form.date, values: {}, extra: [] };
+  if (chipForm && chipForm.date === form.date && chipForm.place === formPlace()) return;
+  const rec = store.getChipDay(form.date, formPlace());
+  chipForm = { date: form.date, place: formPlace(), values: {}, extra: [] };
   rec?.players.forEach((p, i) => (chipForm.values[p] = String(rec.chips[i])));
 }
 
-/** 当天出场的玩家（按出场顺序）+ 已有记录里的玩家 + 手动添加的玩家 */
+/** 当天这个位置出场的玩家（按出场顺序）+ 已有记录里的玩家 + 手动添加的玩家 */
 function chipNames() {
   const names = [];
   const add = (p) => { const c = store.canonical(p); if (c && !names.some((n) => nameKey(n) === nameKey(c))) names.push(c); };
-  store.sortedGames().filter((g) => g.date === chipForm.date).forEach((g) => g.players.forEach(add));
-  store.getChipDay(chipForm.date)?.players.forEach(add);
+  store.sortedGames().filter((g) => g.date === chipForm.date && placeOf(g) === chipForm.place).forEach((g) => g.players.forEach(add));
+  store.getChipDay(chipForm.date, chipForm.place)?.players.forEach(add);
   chipForm.extra.forEach(add);
   return names;
 }
@@ -488,14 +536,14 @@ function renderChipCard() {
   if (!form.date) { el.innerHTML = '<h2>当日 chips</h2><p class="muted small">请先选择日期。</p>'; return; }
   ensureChipForm();
   const names = (chipForm.names = chipNames());
-  const rec = store.getChipDay(chipForm.date);
-  const nGames = store.games.filter((g) => g.date === chipForm.date).length;
+  const rec = store.getChipDay(chipForm.date, chipForm.place);
+  const nGames = store.games.filter((g) => g.date === chipForm.date && placeOf(g) === chipForm.place).length;
   el.innerHTML = `
     <div class="row" style="margin-bottom:4px">
       <h2 style="margin:0">当日 chips</h2>
-      <span class="muted small">${esc(chipForm.date)} · 已录 ${nGames} 场${rec ? ' · 已保存' : ''}</span>
+      <span class="muted small">${esc(chipForm.date)} · ${esc(chipForm.place)} · 已录 ${nGames} 场${rec ? ' · 已保存' : ''}</span>
     </div>
-    <p class="muted small" style="margin-top:4px">chips 每天只记一次：当天所有半庄打完后，在这里填写每人的 chips 合计。</p>
+    <p class="muted small" style="margin-top:4px">chips 每天每个位置只记一次：这里所有半庄打完后，填写每人的 chips 合计。</p>
     ${names.length ? `<div class="chip-grid">${names.map((n, i) => `
       <label class="chip-row"><span class="n">${esc(n)}</span>${numField(`data-chip-idx="${i}"`, chipForm.values[n] ?? '', '0')}</label>`).join('')}
     </div>` : '<p class="muted small">这一天还没有对局。保存对局后，这里会列出当天的玩家；也可以手动添加。</p>'}
@@ -546,11 +594,12 @@ function saveChips() {
     chips.push(v);
   }
   if (!players.length) return toast('请至少填写一位玩家的 chips', 'error');
-  store.saveChipDay({ date: chipForm.date, players, chips });
+  const { date, place } = chipForm;
+  store.saveChipDay({ date, place, players, chips });
   chipForm = null;
   afterDataChange();
   renderChipCard();
-  toast(`已保存 ${form.date} 的 chips`);
+  toast(`已保存 ${date}（${place}）的 chips`);
 }
 
 // ========== 记录列表 ==========
@@ -603,7 +652,14 @@ function gameLine(g, k) {
     </div>`;
 }
 
-function dayCard(date, games, chipDay, me, open) {
+/** 日卡片的键：日期 + 位置（同一天不同位置分开显示） */
+const dayKey = (date, place) => `${date}|${place}`;
+const splitKey = (key) => ({ date: key.slice(0, 10), place: key.slice(11) });
+const placeOptions = (sel, empty) =>
+  `<option value="">${empty}</option>${store.places().map((p) => `<option ${p === sel ? 'selected' : ''}>${esc(p)}</option>`).join('')}`;
+
+function dayCard(date, place, games, chipDay, me, open) {
+  const key = dayKey(date, place);
   const stats = playerStats(games, chipDay ? [chipDay] : []).sort((a, b) => b.pt - a.pt);
   // 只有 chips、没有对局的玩家也列出来
   chipDay?.players.forEach((name, i) => {
@@ -611,22 +667,24 @@ function dayCard(date, games, chipDay, me, open) {
   });
   const notes = [...new Set(games.map((g) => g.note).filter(Boolean))];
   const pending = games.some((g) => store.pending.has(g.id)) || (chipDay && store.pending.has(chipDay.id));
+  const addLink = `#/add?${new URLSearchParams({ date, place })}`;
   return `
   <div class="card day">
     <div class="day-head">
       <b>${date.slice(5).replace('-', '/')}</b><span class="muted">周${weekday(date)}</span>
+      <span class="place-tag">${esc(place)}</span>
       <span class="tag">${games.length} 场</span>
       ${notes.map((n) => `<span class="small muted">${esc(n)}</span>`).join('')}
       ${pending ? '<span class="tag">未同步</span>' : ''}
       <span class="spacer"></span>
-      <button class="link small" data-move-day="${date}">改日期</button>
-      <a href="#/add?date=${encodeURIComponent(date)}" class="small">＋录入</a>
+      <button class="link small" data-move-day="${esc(key)}">改日期</button>
+      <a href="${addLink}" class="small">＋录入</a>
     </div>
-    ${movingDay === date ? `
+    ${movingDay === key ? `
     <div class="move-day">
-      <span class="small">把这天的全部小局${chipDay ? '和当日 chips' : ''}移到：</span>
+      <span class="small">把这天${esc(place)}的全部小局${chipDay ? '和当日 chips' : ''}移到：</span>
       <input type="date" id="move-to" value="${date}">
-      <button class="primary small" data-move-go="${date}">移动</button>
+      <button class="primary small" data-move-go="${esc(key)}">移动</button>
       <button class="ghost small" data-move-cancel>取消</button>
     </div>` : ''}
     <div class="ds-list">${stats.map((s) => `
@@ -638,32 +696,33 @@ function dayCard(date, games, chipDay, me, open) {
       </div>`).join('')}
     </div>
     ${games.length || chipDay ? `
-    <details data-day="${date}" ${open ? 'open' : ''}>
+    <details data-day="${esc(key)}" ${open ? 'open' : ''}>
       <summary class="small">小局 ${games.length} 场${chipDay ? ' · 当日 chips' : ''}</summary>
       ${games.map(gameLine).join('')}
       ${chipDay ? `
       <div class="gl chips-line small">
         <span class="muted">当日 chips</span><span class="spacer"></span>
-        <a href="#/add?date=${encodeURIComponent(date)}">编辑</a>
-        <button class="link danger small" data-del-chips="${esc(date)}">删除</button>
+        <a href="${addLink}">编辑</a>
+        <button class="link danger small" data-del-chips="${esc(key)}">删除</button>
       </div>` : ''}
     </details>` : ''}
   </div>`;
 }
 
-function moveDayTo(from, to, q, go) {
+function moveDayTo(key, to, q, go) {
+  const { date: from, place } = splitKey(key);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(to || '')) return toast('请选择新的日期', 'error');
   if (to === from) return toast('新日期和原日期相同', 'error');
-  const n = store.games.filter((g) => g.date === from).length;
-  const targetGames = store.games.filter((g) => g.date === to).length;
-  const chips = store.getChipDay(from), targetChips = store.getChipDay(to);
-  let msg = `把 ${from} 的 ${n} 场${chips ? '和当日 chips ' : ''}移到 ${to}？`;
-  if (targetGames) msg += `\n${to} 已有 ${targetGames} 场，会合并到同一天。`;
-  if (chips && targetChips) msg += `\n两天都有 chips，会按玩家相加。`;
+  const at = (d) => store.games.filter((g) => g.date === d && placeOf(g) === place).length;
+  const n = at(from), targetGames = at(to);
+  const chips = store.getChipDay(from, place), targetChips = store.getChipDay(to, place);
+  let msg = `把 ${from}（${place}）的 ${n} 场${chips ? '和当日 chips ' : ''}移到 ${to}？`;
+  if (targetGames) msg += `\n${to} 在${place}已有 ${targetGames} 场，会合并到一起。`;
+  if (chips && targetChips) msg += `\n两边都有 chips，会按玩家相加。`;
   if (!confirm(msg)) return;
-  const moved = store.moveDay(from, to);
+  const moved = store.moveDay(from, to, place);
   movingDay = null;
-  if (openDays.delete(from)) openDays.add(to);
+  if (openDays.delete(key)) openDays.add(dayKey(to, place));
   afterDataChange();
   toast(`已把 ${moved} 场${chips ? '和 chips ' : ''}移到 ${to}`);
   // 正在只看原来那天时，跟着跳到新日期；否则跳到新日期所在的月份
@@ -673,26 +732,41 @@ function moveDayTo(from, to, q, go) {
 }
 
 function renderList(q) {
-  const p = q.p || '', o = q.q || '', sel = q.d || '';
-  const has = (list) => (!p || list.includes(p)) && (!o || list.includes(o));
-  const games = store.sortedGames().filter((g) => has(g.players));
-  const chipDays = new Map(store.chipDays.filter((d) => has(d.players)).map((d) => [d.date, d]));
-  // 每天的汇总，供日历和列表使用
-  const byDay = new Map();
-  for (const g of games) (byDay.get(g.date) || byDay.set(g.date, []).get(g.date)).push(g);
-  for (const d of chipDays.keys()) if (!byDay.has(d)) byDay.set(d, []);
-  const days = new Map([...byDay].map(([date, gs]) => {
-    const mine = p ? playerStats(gs, chipDays.has(date) ? [chipDays.get(date)] : []).find((x) => x.name === p) : null;
-    return [date, { games: gs.length, myPt: mine ? mine.pt : null }];
-  }));
-  const dates = [...byDay.keys()].sort().reverse();
+  const p = q.p || '', o = q.q || '', sel = q.d || '', loc = q.l || '';
+  const has = (x, list) => (!p || list.includes(p)) && (!o || list.includes(o)) && (!loc || placeOf(x) === loc);
+  const games = store.sortedGames().filter((g) => has(g, g.players));
+  const chipList = store.chipDays.filter((d) => has(d, d.players));
+  const chipByKey = new Map(chipList.map((d) => [dayKey(d.date, placeOf(d)), d]));
+  // 按「日期 + 位置」分组
+  const byKey = new Map();
+  for (const g of games) { const k = dayKey(g.date, placeOf(g)); (byKey.get(k) || byKey.set(k, []).get(k)).push(g); }
+  for (const k of chipByKey.keys()) if (!byKey.has(k)) byKey.set(k, []);
+  // 日历按日期汇总（所有位置合计）
+  const days = new Map();
+  for (const [k, gs] of byKey) {
+    const { date } = splitKey(k);
+    const d = days.get(date) || days.set(date, { games: 0, gs: [], chips: [] }).get(date);
+    d.games += gs.length; d.gs.push(...gs);
+    if (chipByKey.has(k)) d.chips.push(chipByKey.get(k));
+  }
+  for (const d of days.values()) {
+    const mine = p ? playerStats(d.gs, d.chips).find((x) => x.name === p) : null;
+    d.myPt = mine ? mine.pt : null;
+  }
+  const order = store.places();
+  const keys = [...byKey.keys()].sort((a, b) => {
+    const A = splitKey(a), B = splitKey(b);
+    return B.date.localeCompare(A.date) || order.indexOf(A.place) - order.indexOf(B.place);
+  });
+  const dates = [...days.keys()].sort().reverse();
   const month = q.m || (sel || dates[0] || today()).slice(0, 7);
-  const shown = sel ? dates.filter((d) => d === sel) : dates;
+  const shown = sel ? keys.filter((k) => k.startsWith(`${sel}|`)) : keys;
 
   let html = `
   <div class="filters">
     <label class="field">玩家<select data-f="p">${playerOptions(p, '全部')}</select></label>
     <label class="field">同桌<select data-f="q">${playerOptions(o, '不限')}</select></label>
+    <label class="field">位置<select data-f="l">${placeOptions(loc, '全部')}</select></label>
     <span class="spacer"></span>
     <span class="muted small">${dates.length} 天 · ${games.length} 场</span>
   </div>
@@ -700,10 +774,11 @@ function renderList(q) {
   ${sel ? `<div class="row sel-day"><span>只看 <b>${sel}</b>（周${weekday(sel)}）</span><button class="ghost small" data-clear-day>显示全部日期</button></div>` : ''}`;
   if (!shown.length) html += `<div class="card empty">${sel ? '这一天没有记录。' : '没有记录。去「录入」添加第一场吧。'}</div>`;
   let curMonth = '';
-  for (const date of shown) {
+  for (const k of shown) {
+    const { date, place } = splitKey(k);
     const m = date.slice(0, 7);
     if (m !== curMonth) { curMonth = m; html += `<div class="month-head">${m.replace('-', ' 年 ')} 月</div>`; }
-    html += dayCard(date, byDay.get(date), chipDays.get(date), p, !!sel || openDays.has(date));
+    html += dayCard(date, place, byKey.get(k), chipByKey.get(k), p, !!sel || openDays.has(k));
   }
   view.innerHTML = html;
 
@@ -722,8 +797,8 @@ function renderList(q) {
         if (d.open) openDays.delete(d.dataset.day); else openDays.add(d.dataset.day);
         return;
       }
-      const moveDay = t.closest('[data-move-day]')?.dataset.moveDay;
-      if (moveDay) { movingDay = movingDay === moveDay ? null : moveDay; renderList(q); $('#move-to')?.focus(); return; }
+      const moveKey = t.closest('[data-move-day]')?.dataset.moveDay;
+      if (moveKey) { movingDay = movingDay === moveKey ? null : moveKey; renderList(q); $('#move-to')?.focus(); return; }
       if (t.closest('[data-move-cancel]')) { movingDay = null; return renderList(q); }
       const moveFrom = t.closest('[data-move-go]')?.dataset.moveGo;
       if (moveFrom) return moveDayTo(moveFrom, $('#move-to').value, q, go);
@@ -732,10 +807,11 @@ function renderList(q) {
       const calMonth = t.closest('[data-cal-month]')?.dataset.calMonth;
       if (calMonth) return go({ m: calMonth });
       if (t.closest('[data-clear-day]')) return go({ d: '' });
-      const chipDate = t.closest('[data-del-chips]')?.dataset.delChips;
-      if (chipDate) {
-        if (!confirm(`删除 ${chipDate} 的 chips 记录？`)) return;
-        store.deleteChipDay(chipDate);
+      const chipKey = t.closest('[data-del-chips]')?.dataset.delChips;
+      if (chipKey) {
+        const { date, place } = splitKey(chipKey);
+        if (!confirm(`删除 ${date}（${place}）的 chips 记录？`)) return;
+        store.deleteChipDay(date, place);
         afterDataChange();
         renderList(q);
         return toast('已删除');
@@ -805,9 +881,11 @@ function renderRank(q) {
   const period = PERIODS.some(([k]) => k === q.t) ? q.t : 'all';
   const min = MIN_GAMES.includes(Number(q.min)) ? Number(q.min) : MIN_GAMES_DEFAULT;
   const t = today();
+  const loc = q.l || '';
   const inPeriod = (d) => period === 'all' || (period === 'year' ? d.startsWith(t.slice(0, 4)) : d.startsWith(t.slice(0, 7)));
-  const games = store.sortedGames().filter((g) => inPeriod(g.date));
-  const chipDays = store.chipDays.filter((d) => inPeriod(d.date));
+  const keep = (x) => inPeriod(x.date) && (!loc || placeOf(x) === loc);
+  const games = store.sortedGames().filter(keep);
+  const chipDays = store.chipDays.filter(keep);
   const all = playerStats(games, chipDays);
   const qualified = all.filter((s) => s.games >= min);
   const excluded = all.length - qualified.length;
@@ -824,6 +902,7 @@ function renderRank(q) {
   let html = `
   <div class="filters">
     <div class="seg">${PERIODS.map(([k, label]) => `<button data-t="${k}" class="${k === period ? 'on' : ''}">${label}</button>`).join('')}</div>
+    <label class="field">位置<select data-loc>${placeOptions(loc, '全部')}</select></label>
     <label class="field">比率榜最少场数<select data-min>${MIN_GAMES.map((n) => `<option value="${n}" ${n === min ? 'selected' : ''}>${n} 场</option>`).join('')}</select></label>
     <span class="spacer"></span>
     <span class="muted small">${games.length} 场 · ${all.length} 人</span>
@@ -850,11 +929,15 @@ function renderRank(q) {
     const nq = { ...q, ...patch };
     if (nq.t === 'all') delete nq.t;
     if (Number(nq.min) === MIN_GAMES_DEFAULT) delete nq.min;
+    if (!nq.l) delete nq.l;
     location.hash = `#/rank${Object.keys(nq).length ? `?${new URLSearchParams(nq)}` : ''}`;
   };
   bindView({
     click(e) { const k = e.target.closest('[data-t]')?.dataset.t; if (k) go({ t: k }); },
-    change(e) { if (e.target.matches('[data-min]')) go({ min: e.target.value }); },
+    change(e) {
+      if (e.target.matches('[data-min]')) go({ min: e.target.value });
+      if (e.target.matches('[data-loc]')) go({ l: e.target.value });
+    },
   });
 }
 
@@ -1059,11 +1142,14 @@ function renderStats(q) {
   const period = PERIODS.some(([k]) => k === q.t) ? q.t : 'all';
   const t = today();
   const inPeriod = (d) => period === 'all' || (period === 'year' ? d.startsWith(t.slice(0, 4)) : d.startsWith(t.slice(0, 7)));
-  const games = store.sortedGames().filter((g) => inPeriod(g.date));
-  const chipDays = store.chipDays.filter((d) => inPeriod(d.date));
+  const loc = q.l || '';
+  const keep = (x) => inPeriod(x.date) && (!loc || placeOf(x) === loc);
+  const games = store.sortedGames().filter(keep);
+  const chipDays = store.chipDays.filter(keep);
   let html = `
   <div class="filters">
     <label class="field">选择玩家<select data-f="p">${playerOptions(me, '全部玩家')}</select></label>
+    <label class="field">位置<select data-f="l">${placeOptions(loc, '全部')}</select></label>
     <div class="seg">${PERIODS.map(([k, label]) => `<button data-t="${k}" class="${k === period ? 'on' : ''}">${label}</button>`).join('')}</div>
     <span class="spacer"></span>
     <span class="muted small">${games.length} 场</span>
@@ -1138,7 +1224,8 @@ function renderStats(q) {
   };
   bindView({
     change(e) {
-      if (e.target.dataset.f === 'p') go({ p: e.target.value });
+      const f = e.target.dataset.f;
+      if (f === 'p' || f === 'l') go({ [f]: e.target.value });
     },
     click(e) {
       const pick = e.target.closest('[data-trend-player]');
@@ -1162,6 +1249,7 @@ function renderSettings() {
   const token = store.getToken();
   const apiKey = store.getApiKey();
   const geminiModel = store.getSettings().geminiModel || DEFAULT_GEMINI_MODEL;
+  const mc = moneyCfg();
   view.innerHTML = `
   <div class="card">
     <h2>计分规则</h2>
@@ -1173,6 +1261,24 @@ function renderSettings() {
     </div>
     <p class="small muted">例：1 位 50000 点 → (50000 − ${fmtScore(r.returnPts)}) / 1000 ${fmtSigned(r.uma[0])} + 头名赏 ${((r.returnPts - r.start) * 4) / 1000} = <b>${fmtPt(computePts([50000, 30000, 15000, 5000], r)[0])}</b></p>
     <button class="primary" data-act="save-rules">保存规则</button>
+  </div>
+  <div class="card">
+    <h2>钱数计算</h2>
+    <p class="muted small">上传照片识别后，按 <b>pt × 系数 + chips × chip 价值</b> 显示每人的钱数变化（只显示，不记录）。</p>
+    <div class="grid-2">
+      <label class="field">系数
+        <select id="m-rate">${[30, 50, 100].map((v) => `<option value="${v}" ${mc.rate === v ? 'selected' : ''}>${v}</option>`).join('')}
+          <option value="custom" ${[30, 50, 100].includes(mc.rate) ? '' : 'selected'}>自填…</option></select>
+      </label>
+      <label class="field" id="m-rate-custom-wrap" ${[30, 50, 100].includes(mc.rate) ? 'hidden' : ''}>自填系数
+        <input id="m-rate-custom" type="number" inputmode="decimal" min="0" step="any" value="${[30, 50, 100].includes(mc.rate) ? '' : mc.rate}" placeholder="例如 20">
+      </label>
+      <label class="field">chip 价值
+        <select id="m-chip">${[50, 100, 200].map((v) => `<option value="${v}" ${mc.chipValue === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      </label>
+    </div>
+    <p class="small muted">例：+45.3 pt、+3 枚 → 45.3 × ${mc.rate} + 3 × ${mc.chipValue} = <b>${fmtSigned(Math.round(45.3 * mc.rate + 3 * mc.chipValue))}</b></p>
+    <button class="primary" data-act="save-money">保存</button>
   </div>
   <div class="card">
     <h2>照片识别（Gemini）</h2>
@@ -1236,6 +1342,14 @@ function renderSettings() {
     async click(e) {
       const act = e.target.closest('button')?.dataset.act;
       if (!act) return;
+      if (act === 'save-money') {
+        const sel = $('#m-rate').value;
+        const rate = sel === 'custom' ? Number($('#m-rate-custom').value) : Number(sel);
+        if (!(rate > 0)) return toast('请填写大于 0 的系数', 'error');
+        const st = store.getSettings(); st.money = { rate, chipValue: Number($('#m-chip').value) }; store.setSettings(st);
+        toast(`已保存：pt × ${rate} + chips × ${st.money.chipValue}`);
+        return renderSettings();
+      }
       if (act === 'save-rules') {
         const nr = { start: Number($('#r-start').value), returnPts: Number($('#r-return').value), uma: [0, 1, 2, 3].map((i) => Number($(`#r-uma${i}`).value)) };
         if ([nr.start, nr.returnPts, ...nr.uma].some((v) => Number.isNaN(v))) return toast('请输入数字', 'error');
@@ -1254,6 +1368,11 @@ function renderSettings() {
       else if (act === 'export-csv') download(`mahjong-${today()}.csv`, exportCSV(), 'text/csv');
     },
     async change(e) {
+      if (e.target.id === 'm-rate') {
+        $('#m-rate-custom-wrap').hidden = e.target.value !== 'custom';
+        if (e.target.value === 'custom') $('#m-rate-custom').focus();
+        return;
+      }
       if (e.target.id !== 'import-file') return;
       const file = e.target.files[0];
       if (!file) return;

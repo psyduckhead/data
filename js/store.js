@@ -11,8 +11,13 @@ const LS = {
 /** 玩家名比较用的键：英文不区分大小写（与 scoring.js 的 nameKey 相同；这里不 import，避免模块版本号不一致） */
 const nameKey = (n) => String(n ?? '').trim().toLowerCase();
 
-/** 每天一条 chips 记录，id 由日期决定，保证同一天只有一条 */
-export const chipDayId = (date) => `chips-${date}`;
+/** 位置：旧数据没有位置，一律当作默认位置 */
+export const DEFAULT_PLACE = '雀庄';
+export const PRESET_PLACES = [DEFAULT_PLACE, '杭府', '梅府'];
+export const placeOf = (x) => (x?.place && String(x.place).trim()) || DEFAULT_PLACE;
+
+/** 每个「日期 + 位置」一条 chips 记录；默认位置沿用旧 id（chips-日期），旧记录不用迁移 */
+export const chipDayId = (date, place = DEFAULT_PLACE) => (place === DEFAULT_PLACE ? `chips-${date}` : `chips-${date}@${place}`);
 
 function lsGet(key, fallback) {
   try {
@@ -128,13 +133,14 @@ export const store = {
     this.persist();
   },
 
-  getChipDay(date) { return this.chipDays.find((d) => d.date === date); },
+  getChipDay(date, place = DEFAULT_PLACE) { return this.chipDays.find((d) => d.date === date && placeOf(d) === place); },
 
   saveChipDay(rec) {
     // 统一写法；大小写不同的同一人合并相加
     Object.assign(rec, mergeChipDays(undefined, { players: rec.players.map((p) => this.canonical(p)), chips: rec.chips }));
     this._canon = null;
-    rec.id = chipDayId(rec.date);
+    rec.place = placeOf(rec);
+    rec.id = chipDayId(rec.date, rec.place);
     rec.updatedAt = new Date().toISOString();
     this.chipDays = this.chipDays.filter((d) => d.id !== rec.id).concat(rec);
     this.pending.add(rec.id);
@@ -142,26 +148,38 @@ export const store = {
     this.persist();
   },
 
-  deleteChipDay(date) {
-    const id = chipDayId(date);
+  deleteChipDay(date, place = DEFAULT_PLACE) {
+    const id = chipDayId(date, place);
     this.chipDays = this.chipDays.filter((d) => d.id !== id);
     this.pending.delete(id);
     this.deleted.add(id);
     this.persist();
   },
 
-  /** 把某天的所有对局和当日 chips 移到另一天；目标日已有 chips 时按玩家相加。返回移动的场数 */
-  moveDay(from, to) {
+  /**
+   * 把某天（某个位置，不传则所有位置）的对局和当日 chips 移到另一天，位置不变；
+   * 目标日同一位置已有 chips 时按玩家相加。返回移动的场数
+   */
+  moveDay(from, to, place = null) {
     if (!from || !to || from === to) return 0;
-    const games = this.games.filter((g) => g.date === from);
+    const match = (x) => x.date === from && (place == null || placeOf(x) === place);
+    const games = this.games.filter(match);
     games.forEach((g) => this.saveGame({ ...g, date: to }));
-    const src = this.getChipDay(from);
-    if (src) {
-      const merged = mergeChipDays(this.getChipDay(to), src);
-      this.deleteChipDay(from);
-      this.saveChipDay({ date: to, ...merged });
+    for (const src of this.chipDays.filter(match)) {
+      const pl = placeOf(src);
+      const merged = mergeChipDays(this.getChipDay(to, pl), src);
+      this.deleteChipDay(from, pl);
+      this.saveChipDay({ date: to, place: pl, ...merged });
     }
     return games.length;
+  },
+
+  /** 所有用过的位置：预设在前，其余按出现次数 */
+  places() {
+    const count = new Map();
+    [...this.games, ...this.chipDays].forEach((x) => { const p = placeOf(x); count.set(p, (count.get(p) || 0) + 1); });
+    const others = [...count.keys()].filter((p) => !PRESET_PLACES.includes(p)).sort((a, b) => count.get(b) - count.get(a));
+    return [...PRESET_PLACES, ...others];
   },
 
   /** 返回导入的条数（对局 + chips 记录） */
@@ -174,7 +192,7 @@ export const store = {
     }
     for (const d of chipList) {
       if (!d || !d.date || !Array.isArray(d.players) || !Array.isArray(d.chips)) continue;
-      const cur = this.getChipDay(d.date);
+      const cur = this.getChipDay(d.date, placeOf(d));
       if (!cur || (d.updatedAt || '') > (cur.updatedAt || '')) {
         this.saveChipDay({ ...d });
         n++;

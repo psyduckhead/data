@@ -182,3 +182,34 @@ export function ptTrend(games, names) {
   });
   return { dates: [...dates].sort(), series };
 }
+
+/** 钱数计算的默认配置：pt × 系数 + chips × chip 价值 */
+export const DEFAULT_MONEY = { rate: 30, chipValue: 50 };
+export const moneyOf = (pt, chips, cfg = DEFAULT_MONEY) => Math.round(pt * cfg.rate + chips * cfg.chipValue);
+
+/**
+ * 照片识别结果的钱数：每人各场 pt 合计 × 系数 + chips × chip 价值。
+ * 照片上写了钱数时一并对照（written / ok）。按钱数从多到少排序
+ */
+export function recognizedMoney(res, rules, cfg = DEFAULT_MONEY) {
+  const v = verifyRecognized(res, rules);
+  const map = new Map();
+  const get = (name) => {
+    const k = nameKey(name);
+    return map.get(k) || map.set(k, { name: String(name).trim(), pt: 0, chips: 0, games: 0 }).get(k);
+  };
+  (res.games || []).forEach((g, k) => g.players.forEach((p, i) => {
+    const pt = v.games[k].pts[i];
+    if (!Number.isFinite(pt) || !String(p.name ?? '').trim()) return;
+    const e = get(p.name);
+    e.pt = round1(e.pt + pt);
+    e.games++;
+  }));
+  (res.chips || []).forEach((c) => { if (String(c.name ?? '').trim()) get(c.name).chips += Math.round(Number(c.count) || 0); });
+  const written = new Map((res.money || []).map((m) => [nameKey(m.name), Number(m.value)]));
+  return [...map.values()].map((e) => {
+    const money = moneyOf(e.pt, e.chips, cfg);
+    const w = written.get(nameKey(e.name));
+    return { ...e, money, written: Number.isFinite(w) ? w : null, ok: Number.isFinite(w) ? Math.abs(w - money) <= 1 : null };
+  }).sort((a, b) => b.money - a.money);
+}
