@@ -1,6 +1,6 @@
-import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized, nameKey, ptTrend, DEFAULT_MONEY, recognizedMoney } from './scoring.js?v=10.1.1';
-import { store, DEFAULT_PLACE, placeOf } from './store.js?v=10.1.1';
-import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=10.1.1';
+import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized, nameKey, ptTrend, DEFAULT_MONEY, recognizedMoney } from './scoring.js?v=10.2.0';
+import { store, DEFAULT_PLACE, placeOf } from './store.js?v=10.2.0';
+import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=10.2.0';
 
 // ---------- 工具 ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -273,6 +273,7 @@ function renderAdd(q) {
         return toast('已删除');
       }
       if (ds.act === 'add-chip-player') return addChipPlayer();
+      if (ds.chipDel != null) return removeChipPlayer(Number(ds.chipDel));
     },
     input(e) {
       const t = e.target, ds = t.dataset;
@@ -516,14 +517,17 @@ function saveForm() {
 function ensureChipForm() {
   if (chipForm && chipForm.date === form.date && chipForm.place === formPlace()) return;
   const rec = store.getChipDay(form.date, formPlace());
-  chipForm = { date: form.date, place: formPlace(), values: {}, extra: [] };
+  chipForm = { date: form.date, place: formPlace(), values: {}, extra: [], removed: new Set() };
   rec?.players.forEach((p, i) => (chipForm.values[p] = String(rec.chips[i])));
 }
 
 /** 当天这个位置出场的玩家（按出场顺序）+ 已有记录里的玩家 + 手动添加的玩家 */
 function chipNames() {
   const names = [];
-  const add = (p) => { const c = store.canonical(p); if (c && !names.some((n) => nameKey(n) === nameKey(c))) names.push(c); };
+  const add = (p) => {
+    const c = store.canonical(p);
+    if (c && !chipForm.removed.has(nameKey(c)) && !names.some((n) => nameKey(n) === nameKey(c))) names.push(c);
+  };
   store.sortedGames().filter((g) => g.date === chipForm.date && placeOf(g) === chipForm.place).forEach((g) => g.players.forEach(add));
   store.getChipDay(chipForm.date, chipForm.place)?.players.forEach(add);
   chipForm.extra.forEach(add);
@@ -545,7 +549,7 @@ function renderChipCard() {
     </div>
     <p class="muted small" style="margin-top:4px">chips 每天每个位置只记一次：这里所有半庄打完后，填写每人的 chips 合计。</p>
     ${names.length ? `<div class="chip-grid">${names.map((n, i) => `
-      <label class="chip-row"><span class="n">${esc(n)}</span>${numField(`data-chip-idx="${i}"`, chipForm.values[n] ?? '', '0')}</label>`).join('')}
+      <label class="chip-row"><span class="n">${esc(n)}</span>${numField(`data-chip-idx="${i}"`, chipForm.values[n] ?? '', '0')}<button type="button" class="chip-del" data-chip-del="${i}" title="删除 ${esc(n)}" aria-label="删除 ${esc(n)}">×</button></label>`).join('')}
     </div>` : '<p class="muted small">这一天还没有对局。保存对局后，这里会列出当天的玩家；也可以手动添加。</p>'}
     <div class="row" style="margin-top:8px">
       <input id="chip-add" list="known-players" placeholder="添加玩家" autocomplete="off" style="max-width:160px">
@@ -571,6 +575,29 @@ function updateChipStatus() {
   st.innerHTML = sum === 0
     ? '<span class="ok">✓ 合计 0</span>'
     : `<span class="bad">合计 ${fmtSigned(sum)}（通常应为 0，确认无误也可以保存）</span>`;
+}
+
+/** 从当日 chips 里删除一位玩家：已保存的立即从记录中删掉，未保存的只从卡片上移除 */
+function removeChipPlayer(i) {
+  const name = chipForm.names[i];
+  if (!name) return;
+  const { date, place } = chipForm;
+  const rec = store.getChipDay(date, place);
+  const k = nameKey(name);
+  if (rec?.players.some((p) => nameKey(p) === k)) {
+    if (!confirm(`从 ${date}（${place}）的当日 chips 中删除 ${name}？`)) return;
+    const players = [], chips = [];
+    rec.players.forEach((p, j) => { if (nameKey(p) !== k) { players.push(p); chips.push(rec.chips[j]); } });
+    if (players.length) store.saveChipDay({ date, place, players, chips });
+    else store.deleteChipDay(date, place);
+    afterDataChange();
+    toast(players.length ? `已从当日 chips 中删除 ${name}` : `已删除 ${name}，这天的 chips 记录已清空`);
+  }
+  // 卡片上也移除（其他人未保存的输入保留）
+  chipForm.removed.add(k);
+  delete chipForm.values[name];
+  chipForm.extra = chipForm.extra.filter((p) => nameKey(p) !== k);
+  renderChipCard();
 }
 
 function addChipPlayer() {
@@ -837,6 +864,23 @@ const MIN_GAMES_DEFAULT = 10; // 默认 10 场以上才上比率榜
 
 const BOARD_TOP = 5; // 每张榜默认显示的人数，其余折叠
 
+/** 榜单图标：24×24 线条图标，颜色取所在榜单的主题色（currentColor） */
+const svgIcon = (body) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const BOARD_ICONS = {
+  // 靶心：命中 1 位的比例
+  top: svgIcon('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>'),
+  // 领奖台：站上前两名
+  rentai: svgIcon('<path d="M3 20.5h18"/><path d="M9 20.5V8.5h6v12"/><path d="M3.5 20.5v-8h5.5"/><path d="M15 14.5h5.5v6"/><path d="m12 3.2.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2L9.1 5.3l2-.3Z" fill="currentColor" stroke-width="1"/>'),
+  // 带勾的盾牌：守住不吃 4 位
+  avoid: svgIcon('<path d="M12 3 4.5 6v5.6c0 4.5 3.2 8.1 7.5 9.4 4.3-1.3 7.5-4.9 7.5-9.4V6L12 3Z"/><path d="m8.6 12.2 2.4 2.4 4.4-4.8"/>'),
+  // 插旗的山峰：单场最高点
+  max: svgIcon('<path d="M2.5 20.5 9.5 9l3.4 5.4 2.3-3.4 6.3 9.5Z"/><path d="M9.5 9V3.2"/><path d="M9.5 3.4h5l-1.4 1.7 1.4 1.7h-5"/>'),
+  // 皇冠：拿 1 位的次数
+  tops: svgIcon('<path d="M3.5 8.5 8 12l4-6.5 4 6.5 4.5-3.5-1.6 9.5H5.1Z"/><path d="M5.5 21h13"/>'),
+  // 筹码：每局平均 chips
+  dog: svgIcon('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.8"/><path d="M12 3.5v2.4M12 18.1v2.4M3.5 12h2.4M18.1 12h2.4M6 6l1.7 1.7M16.3 16.3 18 18M18 6l-1.7 1.7M7.7 16.3 6 18" stroke-width="2.4"/>'),
+};
+
 /**
  * 一张榜。bar(s) 返回 0–1，用于每行下方的比例条；icon 是榜单标题旁的小图标
  */
@@ -909,17 +953,17 @@ function renderRank(q) {
   </div>`;
   if (!games.length) html += '<div class="card empty">这段时间没有对局。</div>';
   else html += `<div class="boards">
-    ${boardCard({ key: 'top', title: 'top 率', hint: '1 位次数 ÷ 场数', icon: '①', rows: by('topRate', qualified), excluded,
+    ${boardCard({ key: 'top', title: 'top 率', hint: '1 位次数 ÷ 场数', icon: BOARD_ICONS.top, rows: by('topRate', qualified), excluded,
       fmt: (s) => pct(s.topRate), sub: (s) => `${s.tops} / ${s.games} 场`, bar: (s) => s.topRate })}
-    ${boardCard({ key: 'rentai', title: '连对率', hint: '1 位 + 2 位的比例', icon: '②', rows: by('rentaiRate', qualified), excluded,
+    ${boardCard({ key: 'rentai', title: '连对率', hint: '1 位 + 2 位的比例', icon: BOARD_ICONS.rentai, rows: by('rentaiRate', qualified), excluded,
       fmt: (s) => pct(s.rentaiRate), sub: (s) => `${s.rankCount[0] + s.rankCount[1]} / ${s.games} 场`, bar: (s) => s.rentaiRate })}
-    ${boardCard({ key: 'avoid', title: '避 4 率', hint: '没拿 4 位的比例', icon: '盾', rows: by('avoid4Rate', qualified), excluded,
+    ${boardCard({ key: 'avoid', title: '避 4 率', hint: '没拿 4 位的比例', icon: BOARD_ICONS.avoid, rows: by('avoid4Rate', qualified), excluded,
       fmt: (s) => pct(s.avoid4Rate), sub: (s) => `4 位 ${s.rankCount[3]} 次 · ${s.games} 场`, bar: (s) => s.avoid4Rate })}
-    ${boardCard({ key: 'max', title: '最高分', hint: '单场最高终局点数', icon: '高', rows: maxRows,
+    ${boardCard({ key: 'max', title: '最高分', hint: '单场最高终局点数', icon: BOARD_ICONS.max, rows: maxRows,
       fmt: (s) => fmtScore(s.maxScore), sub: (s) => esc(s.maxScoreDate), bar: (s) => s.maxScore / (maxRows[0]?.maxScore || 1) })}
-    ${boardCard({ key: 'tops', title: 'top 次数', hint: '拿 1 位的总次数', icon: '冠', rows: topsRows,
+    ${boardCard({ key: 'tops', title: 'top 次数', hint: '拿 1 位的总次数', icon: BOARD_ICONS.tops, rows: topsRows,
       fmt: (s) => `${s.tops} 次`, sub: (s) => `${s.games} 场 · top 率 ${pct(s.topRate)}`, bar: (s) => s.tops / (topsRows[0]?.tops || 1) })}
-    ${boardCard({ key: 'dog', title: '狗率', hint: '每个半庄平均 chips（只算记了 chips 的场次）', icon: '狗', rows: dogRows, excluded: withChips.length - dogQualified.length,
+    ${boardCard({ key: 'dog', title: '狗率', hint: '每个半庄平均 chips（只算记了 chips 的场次）', icon: BOARD_ICONS.dog, rows: dogRows, excluded: withChips.length - dogQualified.length,
       fmt: (s) => `${s.dogRate > 0 ? '+' : ''}${s.dogRate.toFixed(2)}`, sub: (s) => `${fmtSigned(s.chips)} 枚 · ${s.chipGames} 场`,
       bar: (s) => (dogMax === dogMin ? 1 : (s.dogRate - dogMin) / (dogMax - dogMin)) })}
   </div>`;
