@@ -199,5 +199,21 @@ console.log('store name tests passed');
   assert.deepEqual(store.getChipDay('2026-12-02', '杭府').chips, [2, -2]);
   assert.equal(store.getChipDay('2026-12-01', '杭府'), undefined);
   assert.ok(store.getChipDay('2026-12-01'));
+  // 同一天改位置：雀庄 → 梅府（对局和 chips 一起）
+  assert.equal(store.moveDay('2026-12-01', '2026-12-01', '雀庄', '梅府'), 1);
+  assert.equal(store.games.find((g) => g.id === 'p1').place, '梅府');
+  assert.equal(store.getChipDay('2026-12-01'), undefined);
+  assert.deepEqual(store.getChipDay('2026-12-01', '梅府').chips, [1, -1]);
+  // 日期和位置都不变：什么都不做，chips 不会翻倍
+  assert.equal(store.moveDay('2026-12-01', '2026-12-01', '梅府', '梅府'), 0);
+  assert.deepEqual(store.getChipDay('2026-12-01', '梅府').chips, [1, -1]);
+  // 同时改日期和位置，合并到已有 chips
+  assert.equal(store.moveDay('2026-12-01', '2026-12-02', '梅府', '杭府'), 1);
+  assert.deepEqual(store.getChipDay('2026-12-02', '杭府').players, ['E', 'F', 'A', 'B']);
+  // 单场改位置
+  assert.equal(store.moveGame('p1', '雀庄'), true);
+  assert.equal(placeOf(store.getGame('p1')), '雀庄');
+  assert.equal(store.moveGame('p1', '雀庄'), false);
+  assert.equal(store.moveGame('p1', '  '), false);
 }
 console.log('money & place tests passed');

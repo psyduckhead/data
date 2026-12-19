@@ -157,21 +157,32 @@ export const store = {
   },
 
   /**
-   * 把某天（某个位置，不传则所有位置）的对局和当日 chips 移到另一天，位置不变；
+   * 把某天（某个位置，不传则所有位置）的对局和当日 chips 移到另一天和/或另一个位置（toPlace 不传则位置不变）；
    * 目标日同一位置已有 chips 时按玩家相加。返回移动的场数
    */
-  moveDay(from, to, place = null) {
-    if (!from || !to || from === to) return 0;
+  moveDay(from, to, place = null, toPlace = null) {
+    toPlace = toPlace && String(toPlace).trim() ? String(toPlace).trim() : null;
+    if (!from || !to) return 0;
     const match = (x) => x.date === from && (place == null || placeOf(x) === place);
-    const games = this.games.filter(match);
-    games.forEach((g) => this.saveGame({ ...g, date: to }));
+    const target = (x) => toPlace || placeOf(x);
+    const games = this.games.filter((g) => match(g) && (g.date !== to || placeOf(g) !== target(g)));
+    games.forEach((g) => this.saveGame({ ...g, date: to, place: target(g) }));
     for (const src of this.chipDays.filter(match)) {
-      const pl = placeOf(src);
-      const merged = mergeChipDays(this.getChipDay(to, pl), src);
+      const pl = placeOf(src), np = target(src);
+      if (from === to && pl === np) continue;
+      const merged = mergeChipDays(this.getChipDay(to, np), src);
       this.deleteChipDay(from, pl);
-      this.saveChipDay({ date: to, place: pl, ...merged });
+      this.saveChipDay({ date: to, place: np, ...merged });
     }
     return games.length;
+  },
+
+  /** 只改某一场的位置（当日 chips 不动） */
+  moveGame(id, toPlace) {
+    const g = this.getGame(id), np = String(toPlace ?? '').trim();
+    if (!g || !np || placeOf(g) === np) return false;
+    this.saveGame({ ...g, place: np });
+    return true;
   },
 
   /** 所有用过的位置：预设在前，其余按出现次数 */

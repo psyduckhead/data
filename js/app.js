@@ -1,6 +1,6 @@
-import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized, nameKey, ptTrend, DEFAULT_MONEY, recognizedMoney } from './scoring.js?v=10.2.0';
-import { store, DEFAULT_PLACE, placeOf } from './store.js?v=10.2.0';
-import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=10.2.0';
+import { DEFAULT_RULES, totalOf, ranks, computePts, ptsToScores, gameResult, playerStats, headToHead, round1, verifyRecognized, recognizedToGame, renameRecognized, nameKey, ptTrend, DEFAULT_MONEY, recognizedMoney } from './scoring.js?v=10.3.0';
+import { store, DEFAULT_PLACE, placeOf } from './store.js?v=10.3.0';
+import { DEFAULT_GEMINI_MODEL, recognizeSheet } from './recognize.js?v=10.3.0';
 
 // ---------- 工具 ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -633,7 +633,8 @@ function saveChips() {
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const weekday = (date) => WEEKDAYS[new Date(`${date}T00:00:00`).getDay()];
 const openDays = new Set(); // 展开了小局的日期
-let movingDay = null;        // 正在改日期的那一天
+let movingDay = null;        // 正在改日期/位置的那一天
+let movingGame = null;       // 正在改位置的那一场
 
 /** 月历：标出打过的日子；选了玩家时按当天输赢着色 */
 function calendarHtml(month, days, selected, me) {
@@ -673,10 +674,17 @@ function gameLine(g, k) {
       <span class="gl-p">${rows.map((r) => `<span class="gl-r r${r.rank}"><span class="n">${esc(r.name)}</span> <b class="num">${fmtPt(r.pt)}</b> <small class="num">${fmtScore(r.score)}</small></span>`).join('')}</span>
       <span class="gl-a">
         ${store.pending.has(g.id) ? '<span class="tag">未同步</span>' : ''}
+        <button class="link small" data-move-game="${esc(g.id)}">位置</button>
         <a href="#/add?id=${encodeURIComponent(g.id)}" class="small">编辑</a>
         <button class="link danger small" data-del="${esc(g.id)}">删除</button>
       </span>
-    </div>`;
+    </div>${movingGame === g.id ? `
+    <div class="move-day">
+      <span class="small">把这一场（第 ${k + 1} 场）改到位置：</span>
+      <input id="move-game-place" list="place-list" value="${esc(placeOf(g))}" placeholder="位置" autocomplete="off">
+      <button class="primary small" data-move-game-go="${esc(g.id)}">确定</button>
+      <button class="ghost small" data-move-cancel>取消</button>
+    </div>` : ''}`;
 }
 
 /** 日卡片的键：日期 + 位置（同一天不同位置分开显示） */
@@ -704,13 +712,14 @@ function dayCard(date, place, games, chipDay, me, open) {
       ${notes.map((n) => `<span class="small muted">${esc(n)}</span>`).join('')}
       ${pending ? '<span class="tag">未同步</span>' : ''}
       <span class="spacer"></span>
-      <button class="link small" data-move-day="${esc(key)}">改日期</button>
+      <button class="link small" data-move-day="${esc(key)}">改日期/位置</button>
       <a href="${addLink}" class="small">＋录入</a>
     </div>
     ${movingDay === key ? `
     <div class="move-day">
       <span class="small">把这天${esc(place)}的全部小局${chipDay ? '和当日 chips' : ''}移到：</span>
       <input type="date" id="move-to" value="${date}">
+      <input id="move-place" list="place-list" value="${esc(place)}" placeholder="位置" autocomplete="off" style="max-width:120px">
       <button class="primary small" data-move-go="${esc(key)}">移动</button>
       <button class="ghost small" data-move-cancel>取消</button>
     </div>` : ''}
@@ -736,22 +745,42 @@ function dayCard(date, place, games, chipDay, me, open) {
   </div>`;
 }
 
-function moveDayTo(key, to, q, go) {
+function moveGameTo(id, toPlace, q, go) {
+  const g = store.getGame(id);
+  if (!g) return;
+  const from = placeOf(g), np = String(toPlace ?? '').trim();
+  if (!np) return toast('请填写位置', 'error');
+  if (np === from) return toast('位置没有变', 'error');
+  store.moveGame(id, np);
+  movingGame = null;
+  if (openDays.has(dayKey(g.date, from))) openDays.add(dayKey(g.date, np));
+  afterDataChange();
+  const hasChips = !!store.getChipDay(g.date, from);
+  toast(`已把这一场改到 ${np}${hasChips ? `；当日 chips 仍记在${from}` : ''}`);
+  if (q.l && q.l === from) return go({ l: np });
+  renderList(q);
+}
+
+function moveDayTo(key, to, toPlace, q, go) {
   const { date: from, place } = splitKey(key);
+  toPlace = String(toPlace ?? '').trim() || place;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(to || '')) return toast('请选择新的日期', 'error');
-  if (to === from) return toast('新日期和原日期相同', 'error');
-  const at = (d) => store.games.filter((g) => g.date === d && placeOf(g) === place).length;
-  const n = at(from), targetGames = at(to);
-  const chips = store.getChipDay(from, place), targetChips = store.getChipDay(to, place);
-  let msg = `把 ${from}（${place}）的 ${n} 场${chips ? '和当日 chips ' : ''}移到 ${to}？`;
-  if (targetGames) msg += `\n${to} 在${place}已有 ${targetGames} 场，会合并到一起。`;
+  if (to === from && toPlace === place) return toast('日期和位置都没有变', 'error');
+  const at = (d, pl) => store.games.filter((g) => g.date === d && placeOf(g) === pl).length;
+  const n = at(from, place), targetGames = at(to, toPlace);
+  const chips = store.getChipDay(from, place), targetChips = store.getChipDay(to, toPlace);
+  const dest = `${to === from ? '' : to}${toPlace === place ? '' : `（${toPlace}）`}`;
+  let msg = `把 ${from}（${place}）的 ${n} 场${chips ? '和当日 chips ' : ''}移到 ${dest}？`;
+  if (targetGames) msg += `\n${to} 在${toPlace}已有 ${targetGames} 场，会合并到一起。`;
   if (chips && targetChips) msg += `\n两边都有 chips，会按玩家相加。`;
   if (!confirm(msg)) return;
-  const moved = store.moveDay(from, to, place);
+  const moved = store.moveDay(from, to, place, toPlace);
   movingDay = null;
-  if (openDays.delete(key)) openDays.add(dayKey(to, place));
+  if (openDays.delete(key)) openDays.add(dayKey(to, toPlace));
   afterDataChange();
-  toast(`已把 ${moved} 场${chips ? '和 chips ' : ''}移到 ${to}`);
+  toast(`已把 ${moved} 场${chips ? '和 chips ' : ''}移到 ${dest}`);
+  // 正在按原位置筛选时，跟着换到新位置
+  if (q.l && q.l === place && toPlace !== place) return go({ l: toPlace, ...(q.d === from ? { d: to, m: to.slice(0, 7) } : {}) });
   // 正在只看原来那天时，跟着跳到新日期；否则跳到新日期所在的月份
   if (q.d === from) go({ d: to, m: to.slice(0, 7) });
   else if (q.m && q.m !== to.slice(0, 7)) go({ m: to.slice(0, 7) });
@@ -800,6 +829,7 @@ function renderList(q) {
   ${calendarHtml(month, days, sel, p)}
   ${sel ? `<div class="row sel-day"><span>只看 <b>${sel}</b>（周${weekday(sel)}）</span><button class="ghost small" data-clear-day>显示全部日期</button></div>` : ''}`;
   if (!shown.length) html += `<div class="card empty">${sel ? '这一天没有记录。' : '没有记录。去「录入」添加第一场吧。'}</div>`;
+  html += `<datalist id="place-list">${store.places().map((pl) => `<option value="${esc(pl)}">`).join('')}</datalist>`;
   let curMonth = '';
   for (const k of shown) {
     const { date, place } = splitKey(k);
@@ -825,10 +855,14 @@ function renderList(q) {
         return;
       }
       const moveKey = t.closest('[data-move-day]')?.dataset.moveDay;
-      if (moveKey) { movingDay = movingDay === moveKey ? null : moveKey; renderList(q); $('#move-to')?.focus(); return; }
-      if (t.closest('[data-move-cancel]')) { movingDay = null; return renderList(q); }
+      if (moveKey) { movingDay = movingDay === moveKey ? null : moveKey; movingGame = null; renderList(q); $('#move-to')?.focus(); return; }
+      if (t.closest('[data-move-cancel]')) { movingDay = null; movingGame = null; return renderList(q); }
       const moveFrom = t.closest('[data-move-go]')?.dataset.moveGo;
-      if (moveFrom) return moveDayTo(moveFrom, $('#move-to').value, q, go);
+      if (moveFrom) return moveDayTo(moveFrom, $('#move-to').value, $('#move-place').value, q, go);
+      const mg = t.closest('[data-move-game]')?.dataset.moveGame;
+      if (mg) { movingGame = movingGame === mg ? null : mg; movingDay = null; renderList(q); $('#move-game-place')?.select(); return; }
+      const mgGo = t.closest('[data-move-game-go]')?.dataset.moveGameGo;
+      if (mgGo) return moveGameTo(mgGo, $('#move-game-place').value, q, go);
       const calDay = t.closest('[data-cal-day]')?.dataset.calDay;
       if (calDay) return go({ d: calDay === sel ? '' : calDay, m: calDay.slice(0, 7) });
       const calMonth = t.closest('[data-cal-month]')?.dataset.calMonth;
