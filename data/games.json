@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-19T10:17:56.251Z",
+  "updatedAt": "2026-12-19T12:34:30.485Z",
   "games": [
     {
       "id": "gmwqk0zkvceql",
@@ -8590,6 +8590,216 @@
       ],
       "note": "",
       "updatedAt": "2026-12-19T10:17:55.600Z"
+    },
+    {
+      "id": "gmxuefx4l6crj",
+      "date": "2026-12-19",
+      "place": "梅府",
+      "createdAt": "2026-12-19T12:34:29.877Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "scores": [
+        4000,
+        31600,
+        25000,
+        39400
+      ],
+      "note": "",
+      "updatedAt": "2026-12-19T12:34:29.877Z"
+    },
+    {
+      "id": "gmxuefx4nzx9f",
+      "date": "2026-12-19",
+      "place": "梅府",
+      "createdAt": "2026-12-19T12:34:29.878Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "scores": [
+        18500,
+        1600,
+        42900,
+        37000
+      ],
+      "note": "",
+      "updatedAt": "2026-12-19T12:34:29.879Z"
+    },
+    {
+      "id": "gmxuefx4nla74",
+      "date": "2026-12-19",
+      "place": "梅府",
+      "createdAt": "2026-12-19T12:34:29.879Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "scores": [
+        22000,
+        30700,
+        36400,
+        10900
+      ],
+      "note": "",
+      "updatedAt": "2026-12-19T12:34:29.879Z"
+    },
+    {
+      "id": "gmxuefx4o3xpg",
+      "date": "2026-12-19",
+      "place": "梅府",
+      "createdAt": "2026-12-19T12:34:29.880Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "scores": [
+        35700,
+        31300,
+        14000,
+        19000
+      ],
+      "note": "",
+      "updatedAt": "2026-12-19T12:34:29.880Z"
+    },
+    {
+      "id": "gmxuefx4oostj",
+      "date": "2026-12-19",
+      "place": "梅府",
+      "createdAt": "2026-12-19T12:34:29.881Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "scores": [
+        17200,
+        75700,
+        8800,
+        -1700
+      ],
+      "note": "",
+      "updatedAt": "2026-12-19T12:34:29.880Z"
+    },
+    {
+      "id": "gmxuefx4pivdb",
+      "date": "2026-12-19",
+      "place": "梅府",
+      "createdAt": "2026-12-19T12:34:29.882Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "scores": [
+        37500,
+        23800,
+        1700,
+        37000
+      ],
+      "note": "",
+      "updatedAt": "2026-12-19T12:34:29.881Z"
+    },
+    {
+      "id": "gmxuefx4p0qrp",
+      "date": "2026-12-19",
+      "place": "梅府",
+      "createdAt": "2026-12-19T12:34:29.883Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "scores": [
+        28400,
+        44900,
+        -800,
+        27500
+      ],
+      "note": "",
+      "updatedAt": "2026-12-19T12:34:29.881Z"
     }
   ],
   "chips": [
@@ -9401,6 +9611,24 @@
       ],
       "id": "chips-2026-12-19@杭府",
       "updatedAt": "2026-12-19T10:17:55.601Z"
+    },
+    {
+      "date": "2026-12-19",
+      "place": "梅府",
+      "players": [
+        "ML",
+        "vc",
+        "koko",
+        "yuri"
+      ],
+      "chips": [
+        -4,
+        20,
+        -21,
+        5
+      ],
+      "id": "chips-2026-12-19@梅府",
+      "updatedAt": "2026-12-19T12:34:29.882Z"
     }
   ]
 }
