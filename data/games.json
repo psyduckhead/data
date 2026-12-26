@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-26T09:36:51.845Z",
+  "updatedAt": "2026-12-26T12:37:22.761Z",
   "games": [
     {
       "id": "gmwqk0zkvceql",
@@ -9070,6 +9070,36 @@
       ],
       "note": "",
       "updatedAt": "2026-12-26T09:36:50.862Z"
+    },
+    {
+      "id": "gmy4emkphcpjp",
+      "date": "2026-12-26",
+      "place": "梅府",
+      "createdAt": "2026-12-26T12:37:22.133Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "m",
+        "YL",
+        "vc",
+        "元"
+      ],
+      "scores": [
+        33700,
+        37000,
+        25600,
+        3700
+      ],
+      "note": "",
+      "updatedAt": "2026-12-26T12:37:22.134Z"
     }
   ],
   "chips": [
