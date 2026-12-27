@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-27T14:00:20.291Z",
+  "updatedAt": "2026-12-27T14:00:56.857Z",
   "games": [
     {
       "id": "gmwqk0zkvceql",
@@ -9310,6 +9310,126 @@
       ],
       "note": "",
       "updatedAt": "2026-12-27T14:00:19.671Z"
+    },
+    {
+      "id": "gmy5x1pxixa8s",
+      "date": "2026-12-27",
+      "place": "梅府",
+      "createdAt": "2026-12-27T14:00:48.006Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "m",
+        "akiha",
+        "koko"
+      ],
+      "scores": [
+        3900,
+        46300,
+        19800,
+        30000
+      ],
+      "note": "",
+      "updatedAt": "2026-12-27T14:00:48.006Z"
+    },
+    {
+      "id": "gmy5x1pxkbqmf",
+      "date": "2026-12-27",
+      "place": "梅府",
+      "createdAt": "2026-12-27T14:00:48.007Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "m",
+        "akiha",
+        "koko"
+      ],
+      "scores": [
+        19400,
+        21500,
+        16100,
+        43000
+      ],
+      "note": "",
+      "updatedAt": "2026-12-27T14:00:48.008Z"
+    },
+    {
+      "id": "gmy5x1pxkdxt0",
+      "date": "2026-12-27",
+      "place": "梅府",
+      "createdAt": "2026-12-27T14:00:48.008Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "m",
+        "akiha",
+        "koko"
+      ],
+      "scores": [
+        22800,
+        15200,
+        21000,
+        41000
+      ],
+      "note": "",
+      "updatedAt": "2026-12-27T14:00:48.008Z"
+    },
+    {
+      "id": "gmy5x1pxliz9l",
+      "date": "2026-12-27",
+      "place": "梅府",
+      "createdAt": "2026-12-27T14:00:48.009Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "ML",
+        "m",
+        "akiha",
+        "koko"
+      ],
+      "scores": [
+        41000,
+        28200,
+        31600,
+        -800
+      ],
+      "note": "",
+      "updatedAt": "2026-12-27T14:00:48.009Z"
     }
   ],
   "chips": [
