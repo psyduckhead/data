@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T12:37:15.557Z",
+  "updatedAt": "2026-12-31T10:44:32.792Z",
   "games": [
     {
       "id": "gmwqk0zkvceql",
@@ -9820,6 +9820,156 @@
       ],
       "note": "",
       "updatedAt": "2026-12-30T12:37:14.505Z"
+    },
+    {
+      "id": "gmybfspwevtch",
+      "date": "2026-12-31",
+      "place": "梅府",
+      "createdAt": "2026-12-31T10:44:31.645Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "vc",
+        "m",
+        "akiha",
+        "PG"
+      ],
+      "scores": [
+        50800,
+        25000,
+        25000,
+        -800
+      ],
+      "note": "",
+      "updatedAt": "2026-12-31T10:44:31.646Z"
+    },
+    {
+      "id": "gmybfspwgiuel",
+      "date": "2026-12-31",
+      "place": "梅府",
+      "createdAt": "2026-12-31T10:44:31.646Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "vc",
+        "m",
+        "akiha",
+        "PG"
+      ],
+      "scores": [
+        25400,
+        58500,
+        10700,
+        5400
+      ],
+      "note": "",
+      "updatedAt": "2026-12-31T10:44:31.648Z"
+    },
+    {
+      "id": "gmybfspwhvabo",
+      "date": "2026-12-31",
+      "place": "梅府",
+      "createdAt": "2026-12-31T10:44:31.647Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "vc",
+        "m",
+        "akiha",
+        "PG"
+      ],
+      "scores": [
+        51600,
+        23600,
+        5000,
+        19800
+      ],
+      "note": "",
+      "updatedAt": "2026-12-31T10:44:31.649Z"
+    },
+    {
+      "id": "gmybfspwivwp5",
+      "date": "2026-12-31",
+      "place": "梅府",
+      "createdAt": "2026-12-31T10:44:31.648Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "vc",
+        "m",
+        "akiha",
+        "PG"
+      ],
+      "scores": [
+        15900,
+        19300,
+        37200,
+        27600
+      ],
+      "note": "",
+      "updatedAt": "2026-12-31T10:44:31.650Z"
+    },
+    {
+      "id": "gmybfspwips9p",
+      "date": "2026-12-31",
+      "place": "梅府",
+      "createdAt": "2026-12-31T10:44:31.649Z",
+      "rules": {
+        "start": 25000,
+        "returnPts": 30000,
+        "uma": [
+          20,
+          10,
+          -10,
+          -20
+        ]
+      },
+      "players": [
+        "vc",
+        "m",
+        "akiha",
+        "PG"
+      ],
+      "scores": [
+        29200,
+        14400,
+        36200,
+        20200
+      ],
+      "note": "",
+      "updatedAt": "2026-12-31T10:44:31.650Z"
     }
   ],
   "chips": [
@@ -10745,6 +10895,24 @@
       ],
       "id": "chips-2026-12-30@梅府",
       "updatedAt": "2026-12-30T12:36:34.258Z"
+    },
+    {
+      "date": "2026-12-31",
+      "place": "梅府",
+      "players": [
+        "vc",
+        "m",
+        "akiha",
+        "PG"
+      ],
+      "chips": [
+        13,
+        -3,
+        -9,
+        -1
+      ],
+      "id": "chips-2026-12-31@梅府",
+      "updatedAt": "2026-12-31T10:44:31.651Z"
     }
   ]
 }
